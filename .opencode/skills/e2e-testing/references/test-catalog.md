@@ -53,7 +53,7 @@ Phase 19 totals above supersede the earlier Active workout and Session repositor
 Run on the test phone (SM-S711W) against the signed release build. The automated suite runs on the emulator above; these checks stay physical because the payoff per tester is low and the setup cannot be reproduced in an emulator.
 
 - [ ] Rest alert fires within ±2 s with the screen locked; sound and vibration; Skip cancels it
-- [ ] `scripts/verify-release.ps1` passes: invalid signing files fail, debug needs no key, signer matches the approved key, R8/resource shrinking ran, no INTERNET, backup disabled, version 4/1.1.0
+- [ ] `scripts/verify-release.ps1` passes: invalid signing files fail, debug needs no key, signer matches the approved key, R8/resource shrinking ran, no INTERNET, backup disabled, version 5/1.2.0
 - [ ] Notification permission denied: in-app timer still runs, hint shown once
 - [ ] Airplane mode: full app usable; `adb shell dumpsys package com.buhat.tracker | findstr INTERNET` shows nothing
 - [ ] Signed release installed over the previous versionCode: data survives

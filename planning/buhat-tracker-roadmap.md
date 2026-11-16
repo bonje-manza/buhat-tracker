@@ -2,7 +2,7 @@
 
 ## 1. Status, goal, and success criteria
 
-**Status:** Phases 0-21 are complete except the Phase 14 manual checks 10-13 and the Phase 14 visual pass, which remain. Physical-phone process-kill, the real Strong export, and release checks are part of Phase 22. The previous baseline shipped as `versionCode 3`, `versionName 1.0.1`. Phase 14 automated validation passes, the signed `versionCode 4` / `versionName 1.1.0` build is verified, and it installed over v1.0.1 on SM-S711W with data intact. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Latest recorded on 2026-11-15: 157 unit tests and 273 device tests, 0 failed. Rerun both suites before and after each phase. Phase 22 is next and not started.
+**Status:** Phases 0-21 are complete except the Phase 14 manual checks 10-13 and the Phase 14 visual pass, which remain. Physical-phone process-kill, the real Strong export, and the remaining manual checks are part of Phase 22. The previous baseline shipped as `versionCode 3`, `versionName 1.0.1`. Phase 14 automated validation passes, the signed `versionCode 4` / `versionName 1.1.0` build is verified, and it installed over v1.0.1 on SM-S711W with data intact. Phase 22 automated verification passes on the signed `versionCode 5` / `versionName 1.2.0` build: 157 unit tests and 273 device tests, the release verifier, and a same-key install over v1.1.0 with the schema 3 to 4 migration and data intact. Manual checks 10-19, the visual pass, and the real Strong export remain. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Latest recorded on 2026-11-15: 157 unit tests and 273 device tests, 0 failed. Rerun both suites before and after each phase.
 
 **Goal:** A private, offline Android strength log for you and your friends. Each install owns its data. You train from premade or custom templates, log every set with weight, reps, RIR, and type, get per-set double-progression targets, run a rest timer, and review e1RM progress. Any exercise can show and accept its own weight unit and its own working rest, and exercises can be reordered during an active workout. Each exercise can carry a persistent note and a unilateral flag. Exercises can be added, edited, replaced, or removed during a workout, with an optional template save-back at finish. Data moves by JSON export/import, and Strong CSV exports can be imported. Progress can show whole workouts. Delivery is a signed APK.
 
@@ -1291,12 +1291,12 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [ ] Run the full unit and device suites.
+- [x] Run the full unit and device suites.
 - [ ] Run the new manual checks 14-19 on a device.
 - [ ] Complete the pending Phase 14 manual checks 10-13 and visual pass.
-- [ ] Test the schema 3 to 4 upgrade on a device with real data.
-- [ ] Install over the current release build and verify data survives.
-- [ ] Run the release verification script and signed build.
+- [x] Test the schema 3 to 4 upgrade on a device with real data.
+- [x] Install over the current release build and verify data survives.
+- [x] Run the release verification script and signed build.
 - [ ] Update the roadmap status only after verification.
 
 **Acceptance checks**
@@ -1307,6 +1307,8 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 - The merged manifest still has no INTERNET permission.
 - Release build installs and launches.
 - New preferences, notes, sides, import keys, and replacement links survive a backup round trip.
+
+**Result (automated and emulator):** 2026-11-15. The version gate failed first against the shipped `4`/`1.1.0` build (`Wrong package or release version`), then passed after the smallest bump to `5`/`1.2.0`; no other code changed. Full E2E suite passes: 157 unit tests and 273 device tests, 0 failed, 0 skipped, INTERNET permission absent. The first full run failed `ScreenTest.customExerciseMenuKeepsItsActionsAndAddsSettings` on a 5-second Compose wait; its isolated rerun passed and the second full run was clean. `scripts/verify-release.ps1` passes all nine signing-failure cases, the approved signer, R8 and resource shrinking, versionCode 5 / versionName 1.2.0, backup disabled, non-debuggable, and no INTERNET permission. APK SHA-256 `9EE6D57D6FEC118F235277FFAF7539BCE7F01882111EB4523954DD1CACFA3DFC`. On the API 35 emulator, a same-key install of `5`/`1.2.0` over the preserved `4`/`1.1.0` release showed the update prompt once and preserved the profile (`Bonje`, 80 kg / 176.4 lb), the lb preference, light theme, 1 finished session, its `135 lb × 8` set, and the 171 lb e1RM; the schema 3 to 4 migration ran and a new exercise note saved and survived a process kill. The sanitized Strong fixture imported 33 workouts and 198 sets with Bench Press matched and Seated Row (Cable) mapped to Seated Cable Row; history shows converted RIR and unsided sets, and a reimport reported 0 new and 33 skipped. A format-3 backup round trip on the release build then proved the new fields: the export carried 2 non-null exercise notes, 33 import keys, 1 LEFT and 1 RIGHT set, 2 unilateral exercises, and 1 weight-unit override; after `pm clear` the restore reported 57 exercises, 6 templates, 35 workouts, and 201 sets, the history showed `L1` and `R1` set labels with PR badges, and Bench Press reopened with its lb override, unilateral switch, and note intact. Not covered: manual checks 10-13, 15, 16, and parts of 14/17/18/19, the visual pass, the physical-phone process kill/rest/vibration checks, the real Strong export, and a populated replacement link (none was created in this run; `BackupTest` covers the field).
 
 ### 5.1 Traceability
 

@@ -18,7 +18,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-release.ps1 -
 
 This runs signing-failure checks and builds/verifies the optimized APK. Output: `app/build/outputs/apk/release/app-release.apk`. Build/check logs: `app/build/release-check/`. The terminal prints the APK hash and signer certificate fingerprint. The verifier compares the APK signer against the approved fingerprint recorded below, so a wrong or stale keystore fails.
 
-The distribution version is versionCode **4**, versionName **1.1.0**. Share the APK only after the acceptance checks below pass.
+The distribution version is versionCode **5**, versionName **1.2.0**. Share the APK only after the acceptance checks below pass.
 
 ## Backups and updates
 
@@ -77,3 +77,13 @@ Automated checks below last passed on 2026-11-06: unit 74 tests, device 124 test
 - 2026-11-10 format-1 backup import on the v1.1.0 release build: `Imported 1 exercises, 1 templates, 1 workouts, 3 sets`, with the profile and lb setting restored.
 - 2026-11-10 release-signed install on SM-S711W over v1.0.1: `Success`, versionCode 4 / versionName 1.1.0. The profile (`Bonje`, 127.9 lb), 1 finished workout, the active Push Day A session, and the lb preference survived; the update prompt appeared once.
 - Pending on SM-S711W: manual checks 10-13 and the visual pass.
+
+### 1.2.0 results
+
+- 2026-11-15 version gate: `scripts/verify-release.ps1` failed first against the shipped versionCode 4 / versionName 1.1.0 build with `Wrong package or release version`, then passed after the only product change, versionCode 5 / versionName 1.2.0.
+- 2026-11-15 E2E runner: unit 157 tests / 0 failed, device 273 tests / 0 failed, 0 skipped, INTERNET permission absent, `RESULT: PASS`. The first full run hit a five-second Compose wait in `ScreenTest.customExerciseMenuKeepsItsActionsAndAddsSettings`; its isolated rerun passed and the second full run was clean.
+- 2026-11-15 `scripts/verify-release.ps1`: all nine signing-failure cases pass, signer matches `0AE9F79BB9726BABB4EF39C926483721CC2AE49ECA633CABFE5F3574B9F51BAC`, R8 and resource shrinking ran, `aapt` reports versionCode 5 / versionName 1.2.0 / minSdk 26 / targetSdk 35 / non-debuggable, and the packaged manifest has backup disabled and no INTERNET permission. `RESULT: PASS`, APK SHA-256 `9EE6D57D6FEC118F235277FFAF7539BCE7F01882111EB4523954DD1CACFA3DFC`.
+- 2026-11-15 release-signed install over v1.1.0 on the API 35 emulator: same-key update succeeded, the update prompt appeared once, and the profile (`Bonje`, 176.4 lb), lb preference, light theme, 1 finished workout with `135 lb × 8`, and the 171 lb e1RM survived. The schema 3 to 4 migration ran; a new exercise note saved and survived a process kill.
+- 2026-11-15 Strong sanitized fixture import on the release build: 33 workouts and 198 sets; Bench Press auto-matched, Seated Row (Cable) mapped to Seated Cable Row; history shows converted RIR and unsided sets; reimport reported 0 new and 33 skipped.
+- 2026-11-15 format-3 backup round trip on the release build: `pm clear` then import restored 57 exercises, 6 templates, 35 workouts, and 201 sets, matching the export preview exactly. The export carried 2 notes, 33 import keys, 1 LEFT and 1 RIGHT set, 2 unilateral exercises, and 1 weight-unit override; after restore the history showed `L1`/`R1` labels with PR badges and Bench Press kept its lb override, unilateral switch, and note.
+- Pending: manual checks 10-13, 15, 16, the remaining parts of 14/17/18/19, the visual pass, physical-phone process-kill/rest/vibration checks, and the real Strong export.
