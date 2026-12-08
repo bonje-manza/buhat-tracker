@@ -426,7 +426,7 @@ private fun HistorySetLine(set: LoggedSetRecord, unit: WeightUnit, position: Int
     }
 }
 
-private fun workingPositions(sets: List<LoggedSetRecord>): Map<String, Int> =
+internal fun workingPositions(sets: List<LoggedSetRecord>): Map<String, Int> =
     SetSide.entries.flatMap { numberWorkingSets(sets, it) }.associate { it.set.id to it.position }
 
 @Composable
@@ -494,4 +494,4 @@ private fun changeColor(value: Double): Color = when {
     else -> BuhatGreen
 }
 
-private fun workoutDate(at: Long): String = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(at))
+internal fun workoutDate(at: Long): String = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(at))

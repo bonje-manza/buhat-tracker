@@ -17,9 +17,12 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
@@ -28,6 +31,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.buhat.tracker.BuhatApplication
 import com.buhat.tracker.MainActivity
 import com.buhat.tracker.data.seededId
+import com.buhat.tracker.domain.PreviousSetSource
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.domain.TemplateExerciseDraft
@@ -252,7 +256,7 @@ class ActiveWorkoutTest {
         compose.onNodeWithTag("log-set").performScrollTo().performClick()
 
         awaitText("82.5 kg × 7")
-        compose.onNodeWithText("RIR 2").assertExists()
+        compose.onNode(hasTestTag("set-row-1") and hasText("RIR 2", substring = true)).assertExists()
         // Position 2 source was 9 reps at 80 kg: still top of range.
         compose.onNodeWithText("82.5 kg × 6").assertExists()
 
@@ -1184,6 +1188,201 @@ class ActiveWorkoutTest {
                 .single { it.exerciseNameSnapshot == "Bench Press" }
             assertEquals(SetSide.RIGHT, repo.loggedSets(bench.id).first().single().side)
         }
+    }
+
+    /** Captured fixture: 40 kg x 10 warmup, then 80 kg for 8, 8, 7 working reps, from a Push Day A session. */
+    private fun seedPreviousBenchSessionWithWarmup() = runBlocking {
+        val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+        val session = repo.startSession(seededId("template", "Push Day A"))
+        val bench = repo.sessionExercises(session).first().first()
+        repo.logSet(bench.id, SetType.WARMUP, weightKg = 40.0, reps = 10, rir = 4)
+        repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
+        repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 1)
+        repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 7, rir = 0)
+        repo.finishSession(session)
+    }
+
+    private fun lastSessionDate(at: Long): String =
+        java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date(at))
+
+    @Test
+    fun lastSessionCardListsWarmupsAndWorkingSetsFromTheTargetSession() {
+        val finishedAt = runBlocking {
+            val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+            seedPreviousBenchSessionWithWarmup()
+            repo.history().first().single().finishedAt
+        }
+        startPushDayA()
+        awaitTag("last-session-card")
+
+        // Target source is the 8-rep first working set: top of range, 80 + 2.5 kg, restart at 6.
+        awaitTagText("target-value", "82.5 kg × 6")
+        compose.onNodeWithTag("last-session-meta", useUnmergedTree = true)
+            .assertTextEquals("${lastSessionDate(finishedAt)} · Push Day A")
+        val rows = listOf("40 kg × 10", "80 kg × 8", "80 kg × 8", "80 kg × 7")
+        rows.forEachIndexed { index, text ->
+            compose.onNodeWithTag("last-session-set-${index + 1}").performScrollTo()
+                .assert(hasText(text, substring = true))
+        }
+        compose.onNodeWithTag("last-session-set-1").assert(hasText("RIR 4+", substring = true))
+        compose.onNodeWithTag("last-session-set-2").assert(hasText("RIR 2", substring = true))
+        compose.onNodeWithTag("last-session-set-3").assert(hasText("RIR 1", substring = true))
+        compose.onNodeWithTag("last-session-set-4").assert(hasText("RIR 0", substring = true))
+        compose.onNodeWithTag("last-session-set-1").assert(hasText("Warmup", substring = true))
+        compose.onNodeWithTag("last-session-set-2").assert(hasText("Working", substring = true))
+    }
+
+    @Test
+    fun exerciseWithoutSetsInTheSourceSessionShowsNoLastSessionCard() {
+        runBlocking {
+            val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+            val session = repo.startSession(seededId("template", "Push Day A"))
+            val bench = repo.sessionExercises(session).first().first()
+            repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
+            repo.finishSession(session)
+        }
+        startPushDayA()
+        awaitTag("last-session-card")
+        compose.onNodeWithTag("exercise-chip-Incline Dumbbell Press").performScrollTo().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("last-session-card")).fetchSemanticsNodes().isEmpty()
+        }
+
+        // Incline has a row in the finished session but no sets, so it has no reference to show.
+        compose.onNodeWithTag("last-session-card").assertDoesNotExist()
+        compose.onNodeWithText("First time. Set your working weight.").assertExists()
+    }
+
+    @Test
+    fun lastSessionCardFollowsThePreviousSetSourceSetting() {
+        runBlocking {
+            val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+            val otherTemplate = repo.saveTemplate(
+                id = null,
+                name = "Other day",
+                exercises = listOf(
+                    TemplateExerciseDraft(seededId("exercise", "Bench Press"), workingSets = 1, repMin = 6, repMax = 8, targetRir = 2),
+                ),
+            )
+            val sameTemplateSession = repo.startSession(seededId("template", "Push Day A"))
+            val sameBench = repo.sessionExercises(sameTemplateSession).first().first()
+            repo.logSet(sameBench.id, SetType.WORKING, weightKg = 70.0, reps = 10, rir = 2)
+            repo.finishSession(sameTemplateSession)
+            val otherSession = repo.startSession(otherTemplate)
+            val otherBench = repo.sessionExercises(otherSession).first().first()
+            repo.logSet(otherBench.id, SetType.WORKING, weightKg = 60.0, reps = 10, rir = 2)
+            repo.finishSession(otherSession)
+            repo.settingsStore.update { it.copy(previousSetSource = PreviousSetSource.SAME_TEMPLATE) }
+        }
+        startPushDayA()
+        awaitTagText("target-value", "72.5 kg × 6")
+        awaitTagText("last-session-set-1", "70 kg × 10")
+
+        runBlocking {
+            ApplicationProvider.getApplicationContext<BuhatApplication>().container.settingsStore
+                .update { it.copy(previousSetSource = PreviousSetSource.ANY_WORKOUT) }
+        }
+        awaitTagText("target-value", "62.5 kg × 6")
+        awaitTagText("last-session-set-1", "60 kg × 10")
+        // The card stays a single session: only the newer workout's set remains.
+        compose.onNodeWithTag("last-session-set-2").assertDoesNotExist()
+    }
+
+    @Test
+    fun lastSessionCardUsesTheExerciseEffectiveUnit() {
+        runBlocking {
+            val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+            repo.saveExercisePreferences(seededId("exercise", "Bench Press"), "LB", null, null, false)
+            val session = repo.startSession(seededId("template", "Push Day A"))
+            val bench = repo.sessionExercises(session).first().first()
+            repo.logSet(bench.id, SetType.WORKING, weightKg = lbToKg(135.0), reps = 10, rir = 2)
+            repo.finishSession(session)
+        }
+        startPushDayA()
+        awaitTag("last-session-card")
+
+        compose.onNodeWithTag("last-session-set-1").assert(hasText("135 lb × 10", substring = true))
+    }
+
+    @Test
+    fun lastSessionCardLabelsBothSidesWithWorkingPositions() {
+        markUnilateral("Bench Press")
+        runBlocking {
+            val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+            val session = repo.startSession(seededId("template", "Push Day A"))
+            val bench = repo.sessionExercises(session).first().first()
+            repo.logSet(bench.id, SetType.WARMUP, weightKg = 20.0, reps = 10, rir = null, side = SetSide.LEFT)
+            repo.logSet(bench.id, SetType.WORKING, weightKg = 40.0, reps = 8, rir = 2, side = SetSide.LEFT)
+            repo.logSet(bench.id, SetType.WORKING, weightKg = 20.0, reps = 8, rir = 2, side = SetSide.RIGHT)
+            repo.logSet(bench.id, SetType.FAILURE, weightKg = 35.0, reps = 6, rir = 0, side = SetSide.LEFT)
+            repo.finishSession(session)
+        }
+        startPushDayA()
+        awaitTag("last-session-card")
+
+        // Warmups have no working position; each side numbers its own working and failure sets.
+        compose.onNodeWithTag("last-session-set-1").assert(hasText("L", substring = false))
+        compose.onNodeWithTag("last-session-set-2").assert(hasText("L1", substring = false))
+        compose.onNodeWithTag("last-session-set-3").assert(hasText("R1", substring = false))
+        compose.onNodeWithTag("last-session-set-4").assert(hasText("L2", substring = false))
+        compose.onNodeWithTag("last-session-set-2").assert(hasText("40 kg × 8", substring = true))
+        compose.onNodeWithTag("last-session-set-3").assert(hasText("20 kg × 8", substring = true))
+    }
+
+    @Test
+    fun lastSessionCardCollapsesExpandsAndSurvivesRecreation() {
+        seedPreviousBenchSessionWithWarmup()
+        startPushDayA()
+        awaitTag("last-session-toggle")
+        compose.onNodeWithTag("last-session-toggle").assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals("Collapse last session")
+        compose.onNodeWithTag("last-session-set-1").assertExists()
+
+        compose.onNodeWithTag("last-session-toggle").performClick()
+        compose.onNodeWithTag("last-session-set-1").assertDoesNotExist()
+        compose.onNodeWithTag("last-session-toggle").assertContentDescriptionEquals("Expand last session")
+        compose.activityRule.scenario.recreate()
+        awaitTag("last-session-toggle")
+        compose.onNodeWithTag("last-session-toggle").assertContentDescriptionEquals("Expand last session")
+        compose.onNodeWithTag("last-session-set-1").assertDoesNotExist()
+
+        compose.onNodeWithTag("last-session-toggle").performClick()
+        compose.onNodeWithTag("last-session-set-1").assertExists()
+    }
+
+    @Test
+    fun switchingExercisesShowsThatExercisesReferenceExpanded() {
+        runBlocking {
+            val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+            val session = repo.startSession(seededId("template", "Push Day A"))
+            val rows = repo.sessionExercises(session).first()
+            repo.logSet(rows[0].id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
+            repo.logSet(rows[2].id, SetType.WORKING, weightKg = 20.0, reps = 12, rir = 2)
+            repo.finishSession(session)
+        }
+        startPushDayA()
+        awaitTag("last-session-toggle")
+        compose.onNodeWithTag("last-session-toggle").performClick()
+        compose.onNodeWithTag("last-session-set-1").assertDoesNotExist()
+
+        compose.onNodeWithTag("exercise-chip-Cable Fly").performScrollTo().performClick()
+        awaitTagText("last-session-set-1", "20 kg × 12")
+        compose.onNodeWithTag("last-session-toggle").assertContentDescriptionEquals("Collapse last session")
+    }
+
+    @Test
+    fun lastSessionRowsAreReadOnly() {
+        seedPreviousBenchSession()
+        startPushDayA()
+        awaitTag("last-session-card")
+        compose.onNodeWithTag("weight-input").assertTextEquals("80")
+        compose.onNodeWithTag("reps-input").assertTextEquals("10")
+
+        val row = compose.onNodeWithTag("last-session-set-1").fetchSemanticsNode()
+        assertNull(row.config.getOrNull(SemanticsActions.OnClick))
+        compose.onNodeWithTag("last-session-set-1").performScrollTo().performTouchInput { click() }
+        compose.onNodeWithTag("weight-input").assertTextEquals("80")
+        compose.onNodeWithTag("reps-input").assertTextEquals("10")
     }
 
     @Test

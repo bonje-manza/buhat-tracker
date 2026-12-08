@@ -326,6 +326,110 @@ class ProgressionTest {
     }
 
     @Test
+    fun sourceSessionForAnyWorkoutPicksTheLatestSessionWithTheExercise() {
+        val older = session(
+            id = "older", finishedAt = 100,
+            sets = listOf(set("old", at = 1)),
+        )
+        val newer = session(
+            id = "newer", template = "template-b", finishedAt = 200,
+            sets = listOf(set("new", at = 1)),
+        )
+        val unrelated = session(
+            id = "unrelated", finishedAt = 300,
+            sets = listOf(set("other", at = 1)),
+            exerciseId = "bench",
+        )
+
+        val picked = sourceSessionFor(
+            listOf(older, newer, unrelated), "squat", PreviousSetSource.ANY_WORKOUT, "template-a",
+        )
+
+        assertEquals("newer", picked!!.id)
+    }
+
+    @Test
+    fun sourceSessionForSameTemplatePicksTheLatestMatchingTemplate() {
+        val olderSame = session(
+            id = "older-same", template = "template-a", finishedAt = 100,
+            sets = listOf(set("a1", at = 1)),
+        )
+        val newerOther = session(
+            id = "newer-other", template = "template-b", finishedAt = 200,
+            sets = listOf(set("b1", at = 1)),
+        )
+        val middleSame = session(
+            id = "middle-same", template = "template-a", finishedAt = 150,
+            sets = listOf(set("a2", at = 1)),
+        )
+
+        val picked = sourceSessionFor(
+            listOf(olderSame, newerOther, middleSame), "squat", PreviousSetSource.SAME_TEMPLATE, "template-a",
+        )
+
+        assertEquals("middle-same", picked!!.id)
+    }
+
+    @Test
+    fun sourceSessionForSameTemplateFallsBackToTheLatestOverall() {
+        val only = session(
+            id = "other", template = "template-b", finishedAt = 200,
+            sets = listOf(set("b1", at = 1)),
+        )
+
+        val picked = sourceSessionFor(
+            listOf(only), "squat", PreviousSetSource.SAME_TEMPLATE, "template-a",
+        )
+
+        assertEquals("other", picked!!.id)
+    }
+
+    @Test
+    fun sourceSessionForReturnsNullWhenNoSessionHasTheExercise() {
+        val other = session(
+            id = "other", finishedAt = 200,
+            sets = listOf(set("b1", at = 1)),
+            exerciseId = "bench",
+        )
+
+        val picked = sourceSessionFor(
+            listOf(other), "squat", PreviousSetSource.ANY_WORKOUT, "template-a",
+        )
+
+        assertNull(picked)
+    }
+
+    @Test
+    fun exerciseSetsInSessionFlattensAllTypesAndSidesInCompletionOrder() {
+        val source = HistorySession(
+            id = "previous",
+            templateIdSnapshot = "template-a",
+            finishedAt = 100,
+            exercises = listOf(
+                HistoryExercise("bench", listOf(set("bench-1", at = 0))),
+                HistoryExercise(
+                    "squat",
+                    listOf(
+                        set("working-r", index = 2, at = 3, side = SetSide.RIGHT),
+                        set("warmup", SetType.WARMUP, index = null, at = 1),
+                    ),
+                ),
+                HistoryExercise(
+                    "squat",
+                    listOf(
+                        set("failure-l", SetType.FAILURE, index = 3, at = 4, side = SetSide.LEFT),
+                        set("working-l", index = 1, at = 2, side = SetSide.LEFT),
+                    ),
+                ),
+            ),
+        )
+
+        val flattened = exerciseSetsInSession(source, "squat")
+
+        assertEquals(listOf("warmup", "working-l", "working-r", "failure-l"), flattened.map { it.id })
+    }
+
+    @Test
     fun unsidedSetsNeverSourceASideTarget() {
         val source = session(
             id = "previous",

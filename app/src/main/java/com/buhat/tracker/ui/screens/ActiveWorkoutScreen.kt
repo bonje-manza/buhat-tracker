@@ -71,12 +71,15 @@ import com.buhat.tracker.data.local.LoggedSet
 import com.buhat.tracker.data.local.SessionExercise
 import com.buhat.tracker.data.local.WorkoutSession
 import com.buhat.tracker.data.toRecord
+import com.buhat.tracker.domain.HistorySession
+import com.buhat.tracker.domain.LoggedSetRecord
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.domain.WeightUnit
 import com.buhat.tracker.domain.defaultSide
 import com.buhat.tracker.domain.countsForProgression
 import com.buhat.tracker.domain.effectiveUnit
+import com.buhat.tracker.domain.exerciseSetsInSession
 import com.buhat.tracker.domain.formatElapsed
 import com.buhat.tracker.domain.formatRest
 import com.buhat.tracker.domain.formatWeight
@@ -88,6 +91,7 @@ import com.buhat.tracker.domain.prefillFor
 import com.buhat.tracker.domain.restRemainingMillis
 import com.buhat.tracker.domain.restDeadlineElapsed
 import com.buhat.tracker.domain.rirLabel
+import com.buhat.tracker.domain.sourceSessionFor
 import com.buhat.tracker.domain.sourceSetForPosition
 import com.buhat.tracker.domain.weightIncrementKg
 import com.buhat.tracker.timer.RestTimer
@@ -298,6 +302,20 @@ private fun ActiveSession(repository: BuhatRepository, restTimer: RestTimer, ses
     val unit = exerciseRow?.effectiveUnit(settings.unit) ?: settings.unit
     val target = selected?.let { nextTarget(source, it.repMin, it.repMax, unit) }
     val prefill = prefillFor(source, records.lastOrNull { it.side == activeSide }, activeSide)
+    val referenceSession = selected?.let {
+        sourceSessionFor(history, it.exerciseId, settings.previousSetSource, session.templateIdSnapshot)
+    }
+    val referenceSets = if (selected == null || referenceSession == null) emptyList()
+    else exerciseSetsInSession(referenceSession, selected.exerciseId)
+    var referenceExpanded by rememberSaveable(session.id) { mutableStateOf(true) }
+    var lastReferenceExerciseId by rememberSaveable(session.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(selected?.id) {
+        val id = selected?.id
+        if (id != null && id != lastReferenceExerciseId) {
+            referenceExpanded = true
+            lastReferenceExerciseId = id
+        }
+    }
 
     // Prefill keys include the source values: history flows in after the first frame, and the
     // form must adopt them without wiping a user edit (prefill only changes on new data).
@@ -721,6 +739,17 @@ private fun ActiveSession(repository: BuhatRepository, restTimer: RestTimer, ses
         Spacer(Modifier.height(16.dp))
     }
 
+    if (referenceSession != null && referenceSets.isNotEmpty()) {
+        LastSessionCard(
+            session = referenceSession,
+            sets = referenceSets,
+            unit = unit,
+            expanded = referenceExpanded,
+            onToggle = { referenceExpanded = !referenceExpanded },
+        )
+        Spacer(Modifier.height(16.dp))
+    }
+
     BuhatCard(Modifier.testTag("logged-sets")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -1020,6 +1049,67 @@ private fun ActiveSession(repository: BuhatRepository, restTimer: RestTimer, ses
 }
 
 private data class DiscardPrompt(val title: String, val body: String)
+
+@Composable
+private fun LastSessionCard(
+    session: HistorySession,
+    sets: List<LoggedSetRecord>,
+    unit: WeightUnit,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val positions = remember(sets) { workingPositions(sets) }
+    BuhatCard(Modifier.testTag("last-session-card")) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onToggle)
+                .semantics {
+                    contentDescription = if (expanded) "Collapse last session" else "Expand last session"
+                }
+                .testTag("last-session-toggle"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Last session", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "${workoutDate(session.finishedAt)} · ${session.templateNameSnapshot}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("last-session-meta"),
+                )
+            }
+            Text(
+                text = if (expanded) "▾" else "▸",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        if (expanded) {
+            sets.forEachIndexed { index, set ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("last-session-set-${index + 1}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    set.side?.let {
+                        Text("${if (it == SetSide.LEFT) "L" else "R"}${positions[set.id] ?: ""}")
+                    }
+                    SetTypeBadge(set.setType)
+                    Column(Modifier.weight(1f)) {
+                        Text("${formatWeight(set.weightKg, unit)} × ${set.reps}")
+                        set.rir?.let { Text("RIR ${rirLabel(it)}", style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun SessionExercisePickerDialog(

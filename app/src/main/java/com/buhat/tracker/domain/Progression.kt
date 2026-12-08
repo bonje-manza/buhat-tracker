@@ -16,6 +16,30 @@ fun numberWorkingSets(sets: List<LoggedSetRecord>, side: SetSide? = null): List<
         .filter { it.setType.countsForProgression && it.side == side }
         .mapIndexed { index, set -> SetAtPosition(set, index + 1) }
 
+fun sourceSessionFor(
+    history: List<HistorySession>,
+    exerciseId: String,
+    source: PreviousSetSource,
+    templateIdSnapshot: String,
+): HistorySession? {
+    val ordered = history.sortedByDescending { it.finishedAt }
+    return when (source) {
+        PreviousSetSource.SAME_TEMPLATE -> ordered.firstOrNull { session ->
+            session.templateIdSnapshot == templateIdSnapshot &&
+                session.exercises.any { it.exerciseId == exerciseId }
+        } ?: ordered.firstOrNull { session -> session.exercises.any { it.exerciseId == exerciseId } }
+        PreviousSetSource.ANY_WORKOUT -> ordered.firstOrNull { session ->
+            session.exercises.any { it.exerciseId == exerciseId }
+        }
+    }
+}
+
+fun exerciseSetsInSession(session: HistorySession, exerciseId: String): List<LoggedSetRecord> =
+    session.exercises
+        .filter { it.exerciseId == exerciseId }
+        .flatMap { it.sets }
+        .sortedBy { it.completedAt }
+
 fun sourceSetForPosition(
     history: List<HistorySession>,
     exerciseId: String,
@@ -24,25 +48,10 @@ fun sourceSetForPosition(
     templateIdSnapshot: String,
     side: SetSide? = null,
 ): LoggedSetRecord? {
-    val ordered = history.sortedByDescending { it.finishedAt }
-    val matchingTemplate = ordered.firstOrNull { session ->
-        session.templateIdSnapshot == templateIdSnapshot &&
-            session.exercises.any { it.exerciseId == exerciseId }
-    }
-    val session = when (source) {
-        PreviousSetSource.SAME_TEMPLATE -> matchingTemplate ?: ordered.firstOrNull { session ->
-            session.exercises.any { it.exerciseId == exerciseId }
-        }
-        PreviousSetSource.ANY_WORKOUT -> ordered.firstOrNull { session ->
-            session.exercises.any { it.exerciseId == exerciseId }
-        }
-    } ?: return null
+    val session = sourceSessionFor(history, exerciseId, source, templateIdSnapshot) ?: return null
 
-    val working = session.exercises
-        .filter { it.exerciseId == exerciseId }
-        .flatMap { it.sets }
+    val working = exerciseSetsInSession(session, exerciseId)
         .filter { it.setType.countsForProgression && it.side == side }
-        .sortedBy { it.completedAt }
     return working.getOrNull(position - 1) ?: working.lastOrNull()
 }
 
