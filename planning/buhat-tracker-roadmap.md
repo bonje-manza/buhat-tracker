@@ -2,7 +2,7 @@
 
 ## 1. Status, goal, and success criteria
 
-**Status:** Phases 0-21 are complete except the Phase 14 manual checks 10-13 and the Phase 14 visual pass, which remain. Physical-phone process-kill, the real Strong export, and the remaining manual checks are part of Phase 22. The previous baseline shipped as `versionCode 3`, `versionName 1.0.1`. Phase 14 automated validation passes, the signed `versionCode 4` / `versionName 1.1.0` build is verified, and it installed over v1.0.1 on SM-S711W with data intact. Phase 22 automated verification passes on the signed `versionCode 5` / `versionName 1.2.0` build: 157 unit tests and 273 device tests, the release verifier, and a same-key install over v1.1.0 with the schema 3 to 4 migration and data intact. Manual checks 10-19, the visual pass, and the real Strong export remain. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Latest recorded on 2026-11-15: 157 unit tests and 273 device tests, 0 failed. Rerun both suites before and after each phase.
+**Status:** Phases 0-21 are complete except the Phase 14 manual checks 10-13 and the Phase 14 visual pass, which remain. Physical-phone process-kill, the real Strong export, and the remaining manual checks are part of Phase 22. The previous baseline shipped as `versionCode 3`, `versionName 1.0.1`. Phase 14 automated validation passes, the signed `versionCode 4` / `versionName 1.1.0` build is verified, and it installed over v1.0.1 on SM-S711W with data intact. Phase 22 automated verification passes on the signed `versionCode 5` / `versionName 1.2.0` build: 157 unit tests and 273 device tests, the release verifier, and a same-key install over v1.1.0 with the schema 3 to 4 migration and data intact. Manual checks 10-19, the visual pass, and the real Strong export remain. Phase 23 is complete: a read-only last-session reference card on Active that uses the same source session as the target, with no schema or backup change. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Latest recorded on 2026-12-08: 166 unit tests and 281 device tests, 0 failed. Rerun both suites before and after each phase.
 
 **Goal:** A private, offline Android strength log for you and your friends. Each install owns its data. You train from premade or custom templates, log every set with weight, reps, RIR, and type, get per-set double-progression targets, run a rest timer, and review e1RM progress. Any exercise can show and accept its own weight unit and its own working rest, and exercises can be reordered during an active workout. Each exercise can carry a persistent note and a unilateral flag. Exercises can be added, edited, replaced, or removed during a workout, with an optional template save-back at finish. Data moves by JSON export/import, and Strong CSV exports can be imported. Progress can show whole workouts. Delivery is a signed APK.
 
@@ -32,6 +32,7 @@
 18. Imported Strong exercise notes stay attached to their original workouts and are visible in history.
 19. Converted exercise weights display with at most two decimal places. Storage keeps canonical kilograms. The existing one-decimal pound display is unchanged.
 20. Schema 3 installs migrate to schema 4 without data loss. Backups from formats 1 and 2 still restore. New data survives backup round trips.
+21. Active Workout shows a read-only last-session reference for the selected exercise, using the same source session as the target, including warmup, working, and failure sets with type, weight, reps, RIR, and side labels.
 
 ## 2. Scope
 
@@ -42,6 +43,7 @@
 - Exercise library: seeded common exercises plus custom exercises with name, muscle group, and equipment.
 - Templates: 6 read-only premade templates, custom create/edit/duplicate/delete, exercise order, working-set count, rep range, optional target RIR.
 - Active workout: start from template, exercise order, per-set logging (weight, reps, RIR, type), set edit/delete, add set, finish/discard, resume after process death, elapsed session time.
+- Active-workout last-session reference card for the selected exercise: warmup, working, and failure sets from the target's source session, read-only, collapsible, rendered in the exercise's effective unit.
 - Active-workout exercise reordering through an "Edit order" dialog. Session only by default; the finish prompt can save structural changes to the template.
 - Per-exercise weight unit for premade and custom exercises. Nullable override with the global kg/lb setting as fallback. Display and input only; storage stays kilograms.
 - Per-exercise working-rest override. Nullable seconds value with the global working rest as fallback. Warmup and failure rests stay global.
@@ -71,6 +73,7 @@
 - Per-exercise warmup or failure rest overrides. Only working rest is configurable per exercise.
 - A per-exercise weight increment setting. kg exercises step 2.5 kg; lb exercises step 5 lb.
 - Reordering a finished workout. Template changes from the active session happen only through the explicit finish prompt.
+- Applying or editing a last-session reference row. The reference card is read-only and shows one previous session.
 - Exercise-specific units for aggregate volume, body weight, height, or other whole-app numbers.
 - Snapshotting unit or rest into historical sessions. History renders with the exercise's current preference and falls back to the global setting when the exercise no longer exists.
 - Localization beyond English.
@@ -137,6 +140,18 @@
 | Data versioning | Room schema 4 and backup format 3. Backup import accepts formats 1, 2, and 3 | Derived | New fields need storage and old backups must keep restoring |
 | Side storage | Store `side` on each set; compute per-side progression positions in domain code | Derived | Keeps the existing unique working-index index and chronological renumbering |
 | Note cap | Notes are capped at 2,000 characters. Blank input stores null | Derived | Bounds backup and UI size without truncating data silently |
+
+**Active last-session reference decisions (Phase 23)**
+
+| Area | Decision | Basis | Reason |
+|---|---|---|---|
+| Source session | Same session as the target, respecting the Previous-set setting | User-confirmed | Reference and target cannot disagree |
+| Placement | Separate card below the target card | User-confirmed | Keeps the target card focused; visible without a tap |
+| Display | Expanded by default, collapsible with a 48dp header | User-confirmed | Glanceable during weight entry, then collapsible |
+| Interaction | Read-only rows | User-confirmed | No accidental overwrite of a typed value |
+| Unilateral | Both sides with L/R and working-position labels | User-confirmed | Full last-session record and visible asymmetry |
+| Empty state | Card hidden when the source session has no sets for the exercise | Assumption | Avoids an empty card; the target already explains a first-time exercise |
+| Data path | Reuse the existing history flow; no new query or storage | Derived | The target already loads both candidate sessions |
 
 ## 4. Implementation plan
 
@@ -1310,6 +1325,39 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Result (automated and emulator):** 2026-11-15. The version gate failed first against the shipped `4`/`1.1.0` build (`Wrong package or release version`), then passed after the smallest bump to `5`/`1.2.0`; no other code changed. Full E2E suite passes: 157 unit tests and 273 device tests, 0 failed, 0 skipped, INTERNET permission absent. The first full run failed `ScreenTest.customExerciseMenuKeepsItsActionsAndAddsSettings` on a 5-second Compose wait; its isolated rerun passed and the second full run was clean. `scripts/verify-release.ps1` passes all nine signing-failure cases, the approved signer, R8 and resource shrinking, versionCode 5 / versionName 1.2.0, backup disabled, non-debuggable, and no INTERNET permission. APK SHA-256 `9EE6D57D6FEC118F235277FFAF7539BCE7F01882111EB4523954DD1CACFA3DFC`. On the API 35 emulator, a same-key install of `5`/`1.2.0` over the preserved `4`/`1.1.0` release showed the update prompt once and preserved the profile (`Bonje`, 80 kg / 176.4 lb), the lb preference, light theme, 1 finished session, its `135 lb × 8` set, and the 171 lb e1RM; the schema 3 to 4 migration ran and a new exercise note saved and survived a process kill. The sanitized Strong fixture imported 33 workouts and 198 sets with Bench Press matched and Seated Row (Cable) mapped to Seated Cable Row; history shows converted RIR and unsided sets, and a reimport reported 0 new and 33 skipped. A format-3 backup round trip on the release build then proved the new fields: the export carried 2 non-null exercise notes, 33 import keys, 1 LEFT and 1 RIGHT set, 2 unilateral exercises, and 1 weight-unit override; after `pm clear` the restore reported 57 exercises, 6 templates, 35 workouts, and 201 sets, the history showed `L1` and `R1` set labels with PR badges, and Bench Press reopened with its lb override, unilateral switch, and note intact. The same APK installed on SM-S711W over the installed v1.1.0 with `Success`, launched cold in 173 ms with no crash-buffer entries, and kept the real data behind the one-time update prompt: `Bonje`, 127.9 lb, 5'6", 4 sessions, and the Unilateral Cable Raise 3M trend at 45.5 lb to 46.8 lb. Not covered: manual checks 10-13, 15, 16, and parts of 14/17/18/19, the visual pass, the physical-phone process kill/rest/vibration checks, the real Strong export, and a populated replacement link (none was created in this run; `BackupTest` covers the field).
 
+### Phase 23 - Active last-session reference
+
+**Detail:** `planning/active-last-session-reference.md`.
+
+**Outcome:** The Active screen shows a read-only reference of the selected exercise's sets from the same finished session that supplies the next target. Warmup and working weights can be chosen from last session's actual values.
+
+**Prerequisites:** Phase 22. Uses the existing history flow; no data-layer change.
+
+**Work**
+
+- [x] Extract `sourceSessionFor` in `domain/Progression.kt` and make `sourceSetForPosition` delegate to it. Target behavior stays identical.
+- [x] Add `exerciseSetsInSession` to flatten every occurrence of the exercise in the source session, including warmups, failure sets, and both sides, sorted by completion time.
+- [x] Add unit tests for `Any workout`, `Same template`, the template fallback, and set flattening.
+- [x] Add a collapsible "Last session" card below the target card in `ui/screens/ActiveWorkoutScreen.kt`, expanded by default, with the source date and template name in the header.
+- [x] Show each row with the set-type badge, weight × reps in the exercise's effective unit, RIR when present, and `L1`/`R1`-style labels for sided sets.
+- [x] Keep rows read-only. Promote `workoutDate` and `workingPositions` in `ui/screens/ProgressScreen.kt` from private to internal and reuse them.
+- [x] Add device tests for content, source agreement, no history, lb display, unilateral labels, collapse, and read-only behavior.
+- [x] Add the new tests to `.opencode/skills/e2e-testing/references/test-catalog.md`.
+
+**Acceptance checks**
+
+- A previous session of a 40 kg × 10 warmup and 80 kg × 8, 80 kg × 8, 80 kg × 7 working sets shows all four rows in order with RIR, plus the source date and template name.
+- The card uses the same session as the target under both Previous-set settings.
+- No card appears for an exercise with no logged sets in the source session.
+- The exercise's effective unit formats every row. Unilateral rows show both sides with `L1`/`R1` labels; unsided rows show none.
+- Collapse hides rows, expand restores them, and the state survives Activity recreation.
+- Tapping a row does not change the logging form.
+- Full unit and device suites pass with no regressions. No schema, DAO, DataStore, or backup change.
+
+**Result (automated):** 2026-12-08. Full E2E suite passes: 166 unit tests and 281 device tests, 0 failed, 0 skipped, INTERNET permission absent. Phase 23 adds 5 unit tests for source-session selection and set flattening and 8 device tests for card content, source agreement, the empty state, effective units, side labels, collapse and recreation, exercise switching, and read-only rows. The other 4 new unit tests cover the separate Strong CSV raw-quote and long-duration fix. No schema, DAO, DataStore, or backup change.
+
+**Decision gate:** None. Visual check at 1.0x and 1.3x font scale in dark and light themes before release.
+
 ### 5.1 Traceability
 
 | Requirement | Planned work | Acceptance evidence |
@@ -1349,14 +1397,15 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 | Whole-workout history | Phase 20 | `ProgressScreenTest` covers a workout without the selected exercise, mode survival, session and exercise notes, mixed units, PR badges, repeated occurrences with side labels, deletion, and the empty state |
 | Strong CSV import | Phase 21 | Preview, mapping, notes, RPE conversion, duplicate skip, and transactional rollback pass |
 | New feature release | Phase 22 | Full suites, real-data migration, release install, and backup round trip pass |
+| Active last-session reference | Phase 23 | `ActiveWorkoutTest` covers source agreement, warmup and working rows, hidden empty state, effective unit, side labels, collapse, and read-only behavior; full suite passes |
 
 ## 6. Dependencies, remaining uncertainties, and next step
 
 ### Dependencies and parallel work
 
-- Completed: Phases 0-21, except Phase 14 manual checks 10-13 and the visual pass, which remain. Physical-phone process-kill and release checks are part of Phase 22.
-- Remaining critical path: Phase 22. Phase 21 is complete.
-- Phase 20 depends on notes, sides, and replacement display. Phase 21 depends on the data model and whole-workout history. Phase 22 follows all new phases.
+- Completed: Phases 0-22 automated verification and Phase 23. Phase 14 manual checks 10-13, the visual pass, and the Phase 22 manual checks remain.
+- Remaining critical path: Phase 22 manual checks and release, plus the Phase 23 visual check. Phase 23 has no data-layer dependency.
+- Phase 20 depends on notes, sides, and replacement display. Phase 21 depends on the data model and whole-workout history. Phase 22 follows all new phases. Phase 23 shares `domain/Progression.kt` and `ui/screens/ActiveWorkoutScreen.kt` with Phases 3, 12, 13, and 19; it landed after Phase 22, so the release verification stays valid.
 - Shared contracts to freeze before parallel work: the side-aware domain signatures, the import identity string, and the new dialog and screen test tags. The schema 4 fields, `SetSide`, the note cap, `BACKUP_FORMAT_VERSION = 3`, and the finish prompt states are implemented and frozen.
 
 ### Remaining uncertainties and assumptions
@@ -1397,10 +1446,19 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 - Strong dates represent the workout start. Finish time is start plus duration. This needs confirmation against the user's Strong history before release.
 - Unsupported Strong rows block the entire import with row-level messages. Partial-skip can be added later if a real export needs it.
 - Exact-name exercise matches are reused and prior custom entries are reused on later imports. Persisting source-name mappings is deferred.
-- A small in-repo CSV parser is used instead of a dependency. It must handle quoted separators, escaped quotes, multiline fields, BOM, and CRLF.
+- A small in-repo CSV parser is used instead of a dependency. It must handle quoted separators, escaped and unescaped quotes in notes, multiline fields, BOM, and CRLF.
+- Strong exports can carry an unescaped quote at the end of a note and durations longer than a day for forgotten workouts; accept both, up to the one-year duration cap.
 - Format 3 is one-way for backups. Friends on older builds reject it as newer, so the release note must say to update first.
 
-**Validation gates for Phases 19-22**
+**Phase 23 assumptions**
+
+- The last-session card is hidden when the source session has no sets for the selected exercise.
+- The card is expanded by default and resets to expanded when the selected exercise changes.
+- Rows are read-only; no tap fills the logging form.
+- Both sides are shown for unilateral exercises. Unsided legacy and imported sets show no side label.
+- The source date and template name make the reference session identifiable.
+
+**Validation gates for Phases 19-23**
 
 - **Original Strong file:** Encoding, BOM, line endings, the meaning of `Date`, and whether a blank weight means bodyweight or missing data are unverified. Obtain the real file or confirm these assumptions against Strong's history before release.
 - **Overlapping export:** Duplicate identity is validated against one export so far. Verify with a second overlapping export before relying on skip behavior.
@@ -1425,4 +1483,4 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 
 ### Next step
 
-Phase 21 is complete. Next implementation phase is Phase 22: full verification on a real device and the signed release build. The pending Phase 14 manual checks 10-13 and visual pass remain, with the real Strong export, physical-phone process-kill, and release validation in Phase 22.
+Phase 23 is complete. Next are the Phase 22 manual checks on the real phone: the real Strong export, physical-phone process kill, rest and vibration checks, manual checks 10-19, and the visual pass. The Phase 23 card needs its 1.0x and 1.3x font-scale visual check in dark and light themes before the next release.
