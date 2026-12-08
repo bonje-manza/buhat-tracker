@@ -293,6 +293,33 @@ class StrongCsvTest {
     }
 
     @Test
+    fun `forgotten workout durations longer than a day are accepted`() {
+        val workout = parseRow(
+            row(setOrder = "1", duration = "2664576"),
+            row(setOrder = "2", duration = "2664576"),
+        )
+
+        assertEquals(2_664_576_000L, workout.finishedAt - workout.startedAt)
+    }
+
+    @Test
+    fun `unescaped quote in a note keeps the workouts after it`() {
+        val header = "\"Workout #\";\"Date\";\"Workout Name\";\"Duration (sec)\";\"Exercise Name\";\"Set Order\";" +
+            "\"Weight (kg)\";\"Reps\";\"RPE\";\"Distance (meters)\";\"Seconds\";\"Notes\";\"Workout Notes\"\r\n"
+        val text = header +
+            "\"1\";\"2026-06-24 08:00:00\";\"FBEOD\";\"3600\";\"Bench Press\";\"1\";\"80\";\"5\";\"8\";\"\";\"\";\"\";\"\"\r\n" +
+            "\"1\";\"2026-06-24 08:00:00\";\"FBEOD\";\"3600\";\"Bench Press\";\"Note\";\"\";\"\";\"\";\"\";\"\";" +
+            "\"bar touches 5\"\";\"\"\r\n" +
+            "\"2\";\"2026-06-25 08:00:00\";\"FB x3\";\"3600\";\"Bench Press\";\"1\";\"85\";\"5\";\"8\";\"\";\"\";\"\";\"\"\r\n"
+
+        val result = parseStrongCsv(text)
+
+        assertEquals(2, result.workouts.size)
+        assertEquals("bar touches 5\"", result.workouts.first().exercises.single().note)
+        assertEquals("FB x3", result.workouts.last().name)
+    }
+
+    @Test
     fun `zero duration workout keeps sets inside start and finish`() {
         val workout = parseRow(
             row(setOrder = "1", duration = "0"),

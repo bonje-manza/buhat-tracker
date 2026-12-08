@@ -46,12 +46,26 @@ class CsvTest {
     }
 
     @Test
-    fun `text after a closing quote is rejected`() {
-        val error = assertThrows(CsvException::class.java) {
-            parseCsv("\"a\"x;b")
-        }
+    fun `unescaped quote inside a quoted field is kept`() {
+        val rows = parseCsv("a;b;c\r\n1;\"say \"hi\" now\";3")
 
-        assertTrue("was '${error.message}'", error.message.orEmpty().contains("Row 1"))
+        assertEquals(listOf("1", "say \"hi\" now", "3"), rows[1].fields)
+    }
+
+    @Test
+    fun `quote that ends a strong note does not swallow the rest of the file`() {
+        val rows = parseCsv("a;b;c\r\n1;\"used 5\"\";3\r\n2;ok;4")
+
+        assertEquals(3, rows.size)
+        assertEquals(listOf("1", "used 5\"", "3"), rows[1].fields)
+        assertEquals(listOf("2", "ok", "4"), rows[2].fields)
+    }
+
+    @Test
+    fun `escaped quote before a delimiter stays inside the quoted field`() {
+        val rows = parseCsv("a;b;c\r\n1;\"said \"\"go\"\"; then\";3")
+
+        assertEquals(listOf("1", "said \"go\"; then", "3"), rows[1].fields)
     }
 
     @Test

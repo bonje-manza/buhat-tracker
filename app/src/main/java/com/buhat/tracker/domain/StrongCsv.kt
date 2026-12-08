@@ -11,6 +11,7 @@ const val STRONG_TEMPLATE_ID = "strong-import"
 
 private const val MAX_REPORTED_ERRORS = 20
 private const val MAX_ERROR_LENGTH = 300
+private const val MAX_DURATION_SECONDS = 365L * 24 * 60 * 60
 
 class StrongCsvException(messages: List<String>) : Exception(
     buildString {
@@ -175,7 +176,7 @@ private fun parseGroup(
         return null
     }
     val durationSeconds = rawDuration.toLongOrNull()
-    if (durationSeconds == null || durationSeconds !in 0..86_400) {
+    if (durationSeconds == null || durationSeconds !in 0..MAX_DURATION_SECONDS) {
         errors += "Row ${first.line}: Invalid Duration (sec) \"$rawDuration\"."
         return null
     }
