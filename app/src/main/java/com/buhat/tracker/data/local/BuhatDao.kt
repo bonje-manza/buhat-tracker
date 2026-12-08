@@ -309,6 +309,10 @@ interface BuhatDao {
     fun observeHistoryExerciseChoices(): Flow<List<HistoryExerciseChoice>>
 
     @Transaction
+    @Query("SELECT * FROM WorkoutSession WHERE id = :id AND status = 'FINISHED'")
+    fun observeFinishedWorkout(id: String): Flow<FinishedWorkout?>
+
+    @Transaction
     @Query("SELECT * FROM WorkoutSession WHERE status = 'FINISHED' ORDER BY finishedAt DESC, id ASC LIMIT 1")
     fun observeLatestFinishedWorkout(): Flow<FinishedWorkout?>
 

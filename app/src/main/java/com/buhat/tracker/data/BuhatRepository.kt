@@ -475,6 +475,10 @@ class BuhatRepository(
     fun history(): Flow<List<HistorySession>> =
         database.dao().observeFinishedWorkouts().map { workouts -> workouts.map { it.toHistorySession() } }
 
+    /** One finished workout by ID, or null when it is active, missing, or deleted. */
+    fun finishedWorkout(sessionId: String): Flow<HistorySession?> =
+        database.dao().observeFinishedWorkout(sessionId).map { it?.toHistorySession() }
+
     suspend fun deleteFinishedSession(sessionId: String) {
         if (database.dao().deleteFinishedSession(sessionId) == 0) {
             throw SessionValidationException("Finished workout not found.")
@@ -736,6 +740,7 @@ class BuhatRepository(
     private fun FinishedWorkout.toHistorySession() = HistorySession(
         id = session.id,
         templateIdSnapshot = session.templateIdSnapshot,
+        startedAt = session.startedAt,
         finishedAt = requireNotNull(session.finishedAt),
         templateNameSnapshot = session.templateNameSnapshot,
         note = session.note,
@@ -743,6 +748,7 @@ class BuhatRepository(
         exercises = exercises.sortedBy { it.exercise.position }.map { row ->
             HistoryExercise(
                 exerciseId = row.exercise.exerciseId,
+                sessionExerciseId = row.exercise.id,
                 exerciseNameSnapshot = row.exercise.exerciseNameSnapshot,
                 sets = row.sets.sortedBy { it.completedAt }.map { it.toRecord() },
                 note = row.exercise.note,

@@ -86,6 +86,51 @@ class HistoryRepositoryTest {
         assertEquals(rest, container.settingsStore.settings.first().restEndsAt)
     }
 
+    @Test fun selectedFinishedWorkoutReturnsItsOwnTimestampsOccurrencesAndNotes() = runBlocking {
+        val repo = container.repository
+        val older = container.recordBenchWorkout(daysAgo = 3)
+        val newer = container.recordBenchWorkout()
+        val stored = repo.session(older)!!
+        val occurrences = repo.sessionExercises(older).first()
+        container.database.dao().updateSessionExercise(occurrences.first().copy(note = "Bench note only"))
+
+        val selected = repo.finishedWorkout(older).first()!!
+        assertEquals(older, selected.id)
+        assertEquals(stored.startedAt, selected.startedAt)
+        assertEquals(stored.finishedAt, selected.finishedAt)
+        assertEquals(occurrences.map { it.id }, selected.exercises.map { it.sessionExerciseId })
+        assertEquals("Bench note only", selected.exercises.first().note)
+        assertNotEquals(newer, selected.id)
+    }
+
+    @Test fun selectedFinishedWorkoutReturnsNullForActiveMissingAndDeletedIds() = runBlocking {
+        val repo = container.repository
+        val deleted = container.recordBenchWorkout()
+        repo.deleteFinishedSession(deleted)
+        val active = repo.startSession(seededId("template", "Pull Day A"))
+        val exercise = repo.sessionExercises(active).first().first()
+        repo.logSet(exercise.id, SetType.WORKING, 60.0, 8, 2)
+
+        assertNull(repo.finishedWorkout(deleted).first())
+        assertNull(repo.finishedWorkout(active).first())
+        assertNull(repo.finishedWorkout("missing-session").first())
+    }
+
+    @Test fun selectedFinishedWorkoutKeepsRepeatedExerciseOccurrencesSeparate() = runBlocking {
+        val repo = container.repository
+        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val bench = repo.sessionExercises(sessionId).first().first()
+        repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
+        val repeatedId = repo.replaceSessionExercise(bench.id, bench.exerciseId)
+        repo.logSet(repeatedId, SetType.WORKING, 60.0, 10, null)
+        repo.finishSession(sessionId)
+
+        val occurrences = repo.finishedWorkout(sessionId).first()!!.exercises
+            .filter { it.exerciseId == bench.exerciseId }
+        assertEquals(listOf(bench.id, repeatedId), occurrences.map { it.sessionExerciseId })
+        assertEquals(listOf(80.0, 60.0), occurrences.map { it.sets.single().weightKg })
+    }
+
     @Test fun historyDeletionRejectsAnActiveWorkout() = runBlocking {
         val repo = container.repository
         val active = repo.startSession(seededId("template", "Push Day A"))

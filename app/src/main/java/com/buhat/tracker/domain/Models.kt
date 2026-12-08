@@ -26,6 +26,7 @@ data class HistoryExercise(
     val exerciseNameSnapshot: String = exerciseId,
     val note: String? = null,
     val replacesSessionExerciseId: String? = null,
+    val sessionExerciseId: String = "",
 )
 
 data class HistorySession(
@@ -36,4 +37,5 @@ data class HistorySession(
     val templateNameSnapshot: String = templateIdSnapshot,
     val note: String? = null,
     val importKey: String? = null,
+    val startedAt: Long = finishedAt,
 )
