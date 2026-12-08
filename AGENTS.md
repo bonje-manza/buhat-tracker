@@ -38,3 +38,12 @@ In addition to clearly communicating, it's important that we clearly communicate
 - Do not claim completion without evidence.
 - Never add a co-author to a commit message.
 - For completed work, concisely restate it but do not overload with response detail.
+
+## 3. Graphify First
+
+When I ask for a codebase question, action, or change in this repo, query Graphify for `bonje-manza/buhat-tracker` first.
+
+- Use `list_repositories` to confirm the repo, then `query_graph`, `graphify_find`, `graphify_callers`, or `graphify_impact` for the relevant symbol.
+- Open the cited files and line locations before editing.
+- Graphify serves the indexed default branch, not uncommitted or local-only work. Verify those changes with local reads.
+- If Graphify is unavailable or returns no match, say so, then fall back to local search.
