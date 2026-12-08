@@ -35,9 +35,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.buhat.tracker.BuildConfig
 import com.buhat.tracker.data.BuhatRepository
 import com.buhat.tracker.data.ProfileStore
@@ -53,6 +55,7 @@ import com.buhat.tracker.ui.screens.SettingsScreen
 import com.buhat.tracker.ui.screens.StrongImportScreen
 import com.buhat.tracker.ui.screens.TemplateEditorScreen
 import com.buhat.tracker.ui.screens.WorkoutsScreen
+import com.buhat.tracker.ui.screens.WorkoutSummaryScreen
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -87,6 +90,18 @@ fun BuhatApp(
                 onOpenLibrary = { nav.navigate("library") },
                 onNewTemplate = { nav.navigate("template/new") },
                 onEditTemplate = { id -> nav.navigate("template/$id") },
+                onOpenSummary = { id -> nav.navigate("workout-summary/$id") },
+            )
+        }
+        composable(
+            "workout-summary/{sessionId}?cleanupFailed={cleanupFailed}",
+            arguments = listOf(navArgument("cleanupFailed") { type = NavType.BoolType; defaultValue = false }),
+        ) { entry ->
+            WorkoutSummaryScreen(
+                repository = repository,
+                sessionId = entry.arguments?.getString("sessionId").orEmpty(),
+                cleanupFailed = entry.arguments?.getBoolean("cleanupFailed") ?: false,
+                onBack = { nav.popBackStack() },
             )
         }
         composable("library") {
@@ -145,6 +160,7 @@ private fun TabsScreen(
     onOpenLibrary: () -> Unit,
     onNewTemplate: () -> Unit,
     onEditTemplate: (String) -> Unit,
+    onOpenSummary: (String) -> Unit,
 ) {
     var selected by rememberSaveable { mutableStateOf(BuhatTab.Home) }
     var progressExerciseId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -190,6 +206,7 @@ private fun TabsScreen(
                     onSelectExercise = { progressExerciseId = it },
                     rangeIndex = progressRange,
                     onSelectRange = { progressRange = it },
+                    onOpenSummary = onOpenSummary,
                 )
             }
         }

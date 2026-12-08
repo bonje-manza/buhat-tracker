@@ -95,6 +95,7 @@ fun ProgressScreen(
     onSelectExercise: (String) -> Unit,
     rangeIndex: Int,
     onSelectRange: (Int) -> Unit,
+    onOpenSummary: (String) -> Unit,
 ) {
     var attempt by remember { mutableStateOf(0) }
     var choicesFailed by remember { mutableStateOf(false) }
@@ -219,6 +220,7 @@ fun ProgressScreen(
                 val expanded = expandedId == workout.id
                 WholeWorkoutCard(workout, units, unit, allPrs, expanded,
                     onToggle = { expandedId = if (expanded) null else workout.id },
+                    onViewSummary = { onOpenSummary(workout.id) },
                     onDelete = { pendingDeleteId = workout.id; deleteError = null })
             }
         } else {
@@ -378,6 +380,7 @@ private fun WholeWorkoutCard(
     prs: Set<String>,
     expanded: Boolean,
     onToggle: () -> Unit,
+    onViewSummary: () -> Unit,
     onDelete: () -> Unit,
 ) {
     BuhatCard {
@@ -406,15 +409,22 @@ private fun WholeWorkoutCard(
                 val positions = remember(exercise.sets) { workingPositions(exercise.sets) }
                 exercise.sets.forEach { set -> HistorySetLine(set, unit, positions[set.id], prs) }
             }
+            TextButton(onClick = onViewSummary, modifier = Modifier.testTag("view-summary-${workout.id}")) { Text("View summary") }
             TextButton(onClick = onDelete, modifier = Modifier.testTag("delete-workout-${workout.id}")) { Text("Delete workout") }
         }
     }
 }
 
 @Composable
-private fun HistorySetLine(set: LoggedSetRecord, unit: WeightUnit, position: Int?, prs: Set<String>) {
+internal fun HistorySetLine(
+    set: LoggedSetRecord,
+    unit: WeightUnit,
+    position: Int?,
+    prs: Set<String>,
+    tagPrefix: String = "history-set",
+) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics(mergeDescendants = true) {}
-        .testTag("history-set-${set.id}"), verticalAlignment = Alignment.CenterVertically,
+        .testTag("$tagPrefix-${set.id}"), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         set.side?.let { Text("${if (it == SetSide.LEFT) "L" else "R"}${position ?: ""}") }
         SetTypeBadge(set.setType)
