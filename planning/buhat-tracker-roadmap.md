@@ -2,7 +2,13 @@
 
 ## 1. Status, goal, and success criteria
 
-**Status:** Phases 0-21 are complete except the Phase 14 manual checks 10-13 and the Phase 14 visual pass, which remain. Physical-phone process-kill, the real Strong export, and the remaining manual checks are part of Phase 22. The previous baseline shipped as `versionCode 3`, `versionName 1.0.1`. Phase 14 automated validation passes, the signed `versionCode 4` / `versionName 1.1.0` build is verified, and it installed over v1.0.1 on SM-S711W with data intact. Phase 22 automated verification passes on the signed `versionCode 5` / `versionName 1.2.0` build: 157 unit tests and 273 device tests, the release verifier, and a same-key install over v1.1.0 with the schema 3 to 4 migration and data intact. Manual checks 10-19, the visual pass, and the real Strong export remain. Phase 23 is complete: a read-only last-session reference card on Active that uses the same source session as the target, with no schema or backup change. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Latest recorded on 2026-12-08: 166 unit tests and 281 device tests, 0 failed. Rerun both suites before and after each phase.
+**New work, planned 2026-12-08:** Phases 24-28 cover post-workout summaries, custom-template duplication, workout-specific exercise notes, and compact/full image sharing. **Status: Ready for implementation when separately authorized.** These phases are not implemented. This update authorizes planning only.
+
+**Start here in a fresh session:** Read the new decisions in section 3, the verified code map and behavior in section 4.9, and Phases 24-28. Sections describing Phases 0-23 include historical implementation instructions and results, not unfinished work to repeat. The source baseline inspected for this plan is commit `d0455be` on `phase-23-active-last-session-reference`. Graphify tools were unavailable, so the evidence below comes from local source reads. Existing Phase 14/22 manual and release gates remain open.
+
+**Planning verification:** A fresh-session builder review found no important unanswered planning questions. The roadmap diff was checked for whitespace errors. No app tests, builds, or device-sharing checks were run for this documentation-only update.
+
+**Status:** Phases 0-21 are complete except the Phase 14 manual checks 10-13 and the Phase 14 visual pass, which remain. Physical-phone process-kill, the real Strong export, and the remaining manual checks are part of Phase 22. The previous baseline shipped as `versionCode 3`, `versionName 1.0.1`. Phase 14 automated validation passes, the signed `versionCode 4` / `versionName 1.1.0` build is verified, and it installed over v1.0.1 on SM-S711W with data intact. Phase 22 automated verification passes on the signed `versionCode 5` / `versionName 1.2.0` build: 157 unit tests and 273 device tests, the release verifier, and a same-key install over v1.1.0 with the schema 3 to 4 migration and data intact. Manual checks 10-19, the visual pass, and the real Strong export remain. Phase 23 is complete: a read-only last-session reference card on Active that uses the same source session as the target, with no schema or backup change. Phase 24 is complete: Finish opens the saved workout's summary and History can reopen it, with no schema or backup change. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Latest recorded on 2026-12-09: 171 unit tests and 293 device tests, 0 failed. Rerun both suites before and after each phase.
 
 **Goal:** A private, offline Android strength log for you and your friends. Each install owns its data. You train from premade or custom templates, log every set with weight, reps, RIR, and type, get per-set double-progression targets, run a rest timer, and review e1RM progress. Any exercise can show and accept its own weight unit and its own working rest, and exercises can be reordered during an active workout. Each exercise can carry a persistent note and a unilateral flag. Exercises can be added, edited, replaced, or removed during a workout, with an optional template save-back at finish. Data moves by JSON export/import, and Strong CSV exports can be imported. Progress can show whole workouts. Delivery is a signed APK.
 
@@ -33,6 +39,10 @@
 19. Converted exercise weights display with at most two decimal places. Storage keeps canonical kilograms. The existing one-decimal pound display is unchanged.
 20. Schema 3 installs migrate to schema 4 without data loss. Backups from formats 1 and 2 still restore. New data survives backup round trips.
 21. Active Workout shows a read-only last-session reference for the selected exercise, using the same source session as the target, including warmup, working, and failure sets with type, weight, reps, RIR, and side labels.
+22. A successful Finish automatically opens the saved workout's summary with its template-name snapshot, duration, exercise count, working/failure set and rep counts, total volume, and every performed set. The same summary opens from Progress > Workout history for native and imported workouts.
+23. A custom template's menu offers Duplicate. The copy preserves exercise order and prescriptions, has a unique copy name and new template/row IDs, and can be edited without changing the original.
+24. Each exercise occurrence in an active workout has its own editable workout-specific note, separate from its persistent exercise cue. The saved note survives restart, finish, history, and JSON backup restore. Replacing a noted exercise with no sets asks before removing its note.
+25. Share offers Compact and Full record previews. Both include the summary totals; Compact lists performed exercise names and Full record includes their set records. Long content becomes numbered 4:5 portrait images. Android's share sheet receives PNG files, and neither mode includes notes or profile data.
 
 ## 2. Scope
 
@@ -48,6 +58,10 @@
 - Per-exercise weight unit for premade and custom exercises. Nullable override with the global kg/lb setting as fallback. Display and input only; storage stays kilograms.
 - Per-exercise working-rest override. Nullable seconds value with the global working rest as fallback. Warmup and failure rests stay global.
 - Persistent exercise note, editable from the library and active workout, with no snapshot into sessions.
+- Workout-specific notes on individual session exercise occurrences, editable while active and read-only after finish, alongside the existing persistent notes.
+- A finished-workout summary shown automatically after Finish and reopenable from Workout history, including Strong imports.
+- Duplicate on custom-template menus using the existing template-copy operation.
+- Offline generation of Compact or Full record PNGs, paginated into 4:5 images when needed, shared through Android's share sheet.
 - Mid-workout add, edit, replace, and remove for session exercises, with a finish-time choice between this workout only and updating the template.
 - Unilateral Left/Right tracking with independent weight, reps, RIR, and progression targets.
 - Progress modes: Exercise progress and Workout history.
@@ -63,7 +77,7 @@
 
 **Excluded**
 
-- Accounts, login, cloud sync, shared data between devices, social features.
+- Accounts, login, cloud sync, shared data between devices, social feeds, and direct social-platform integrations. User-initiated image sharing through Android is included.
 - Play Store listing, iOS, web, Wear OS, widgets.
 - Health Connect, Google Fit, or other health-platform integration.
 - Body-weight history, nutrition, cardio, 1RM test workflows.
@@ -82,7 +96,8 @@
 - Encrypted backup files.
 - Network crash reporting or analytics.
 - Importers for other apps. Strong is the only external source in this roadmap.
-- Editable notes on native workouts. Imported Strong workout notes are preserved read-only.
+- Whole-workout note editing and editing any note after finish. Native per-exercise session notes are included in Phase 26. Imported Strong workout and exercise notes remain read-only.
+- Image customization, photos, profile details, note sharing, automatic posting, dedicated gallery export, and additional image aspect-ratio choices.
 - Generating templates from imported workouts. The export contains performed sets, not prescriptions.
 - Replacing previously imported workouts when Strong data changes. Repeat imports add new workouts only.
 
@@ -153,6 +168,27 @@
 | Empty state | Card hidden when the source session has no sets for the exercise | Assumption | Avoids an empty card; the target already explains a first-time exercise |
 | Data path | Reuse the existing history flow; no new query or storage | Derived | The target already loads both candidate sessions |
 
+**Workout summary, duplication, sharing, and notes (Phases 24-28)**
+
+| Area | Decision | Basis | Reason |
+|---|---|---|---|
+| Summary contents | Template name, session duration, exercise/set/rep counts, total volume, and exercises with every performed set record | User-confirmed, Q1 | Review the workout just completed |
+| Summary totals | Working and failure sets only for set count, rep count, and volume. Warmups still appear in the detailed record | User-confirmed, Q2 | Agree with existing analytics |
+| Notes | Add workout-specific exercise notes while keeping persistent exercise notes | User-confirmed, Q3 | Separate recurring cues from observations about one workout |
+| Image modes | Choose Compact or Full record when sharing | User-confirmed, Q4 | Support both a concise post and the full training record |
+| Long images | Split into numbered 4:5 portrait pages rather than shrinking into one tall image | User-confirmed, Q5 | Keep text readable in social posts |
+| Notes in images | Omit all notes from both image modes. Persistent cues remain in-app | User-confirmed, Q6 | Notes are training context rather than share content |
+| Summary entry points | Automatically after successful Finish and from Workout history, including Strong imports | User-confirmed, Q7 | Reopen and share later |
+| Replacement before any sets | Ask before removing an existing workout-specific note. Confirm replaces the exercise and clears the note; cancel preserves both | User-confirmed, Q8 | User chose removal rather than retaining a note-only replaced entry |
+| Summary data | Read saved session data by ID. Reuse Room's `FinishedWorkout` relations and existing formatters | Assumption, implementation choice | Stored records already contain all required data, including timestamps |
+| Exercise count | Count distinct exercise IDs with at least one working/failure set. Repeated occurrences and Left/Right do not inflate the exercise count | Assumption | Keeps the totals about completed working activity while detailed rows retain every occurrence |
+| Duration | Finish timestamp minus start timestamp, including rests and background time | Assumption | Matches the existing elapsed-session timer |
+| Note editing | Explicit Save/Cancel during the active workout, 2,000-character cap, blank means null, new workouts start blank | Assumption | Reuse the existing note conventions and keep finished workouts read-only |
+| Duplicate interaction | Save immediately with `(copy)`, `(copy 2)`, etc., stay on Workouts, rename through Edit | Assumption | Matches current premade duplication and avoids a separate flow |
+| Sharing mechanism | Native PNG rendering and Android share intents using the existing AndroidX Core dependency | Assumption, implementation choice | Works offline without a social SDK or account |
+| Image presentation | 1080 × 1350 PNG pages using Buhat's dark palette and bundled typeface, independent of app theme; no profile data | Assumption | One consistent export layout with readable text |
+| Versioning | Keep Room schema 4 and backup format 3 | Assumption backed by source inspection | `SessionExercise.note`, both timestamps, and their backup mappings already exist |
+
 ## 4. Implementation plan
 
 ### 4.1 User flows
@@ -176,7 +212,7 @@
 3. Logging card: type (Warmup/Working/Failure), weight, reps, RIR. Fields prefill from the same working-set position in the previous source session, else the last set in this session, else blank. A "Use target" action fills the recommended values.
 4. Log set. It is persisted immediately. The rest timer starts from the type's default. The next target updates.
 5. Warmups are ad hoc: they never count as template working sets, never feed progression, and never enter analytics.
-6. Finish saves the session. If the session structure changed (add, edit, replace, remove, or reorder), Finish first asks "Update template" or "This workout only". Discard deletes the session after confirmation. Only one active session exists.
+6. Finish saves the session. If the session structure changed (add, edit, replace, remove, or reorder), Finish first asks "Update template" or "This workout only". Phase 24 then opens the saved workout's summary. Discard deletes the session after confirmation and opens no summary. Only one active session exists.
 
 **Configure an exercise**
 
@@ -235,14 +271,14 @@ All IDs are UUID strings. Timestamps are epoch milliseconds UTC. Weights are kil
 | `Template` | `id`, `name`, `isPremade`, `createdAt`, `updatedAt`, `archivedAt` | Premade rows are read-only. Custom rows editable. |
 | `TemplateExercise` | `id`, `templateId`, `exerciseId`, `position`, `workingSets`, `repMin`, `repMax`, `targetRir` | Unique positions and unique exercise per template. Cascade on template delete. |
 | `WorkoutSession` | `id`, `templateIdSnapshot`, `templateNameSnapshot`, `startedAt`, `finishedAt`, `status`, `note`, `importKey`, `structureDirty` | `status`: ACTIVE, FINISHED. Template ID is a string snapshot, not an FK. Imported sessions use `importKey`; native sessions leave it null. `structureDirty` drives the finish prompt. |
-| `SessionExercise` | `id`, `sessionId`, `exerciseId`, `exerciseNameSnapshot`, `position`, `workingSets`, `repMin`, `repMax`, `targetRir`, `note`, `replacesSessionExerciseId` | Snapshot of the template at start. `note` is an imported historical note. `replacesSessionExerciseId` links a replacement row to the row it replaced. Cascade on session delete. |
+| `SessionExercise` | `id`, `sessionId`, `exerciseId`, `exerciseNameSnapshot`, `position`, `workingSets`, `repMin`, `repMax`, `targetRir`, `note`, `replacesSessionExerciseId` | Snapshot of the template at start. `note` stores historical imported notes and, from Phase 26, native workout-specific notes. `replacesSessionExerciseId` links a replacement row to the row it replaced. Cascade on session delete. |
 | `LoggedSet` | `id`, `sessionExerciseId`, `setType`, `workingIndex`, `weightKg`, `reps`, `rir`, `completedAt`, `side` | `workingIndex` is 1-based among working/failure sets; null for warmups. `side` is LEFT, RIGHT, or null for bilateral, unsided legacy, or imported sets. |
 
 `weightUnitOverride` stores `"KG"`, `"LB"`, or null. `restWorkingSecondsOverride` stores 0..600 or null. Null means "use global". These are preferences, not content: premade rows may change unit, rest, note, and unilateral preferences while name, muscle group, and equipment stay read-only. Preferences are not snapshotted into `SessionExercise`. Logging, targets, history, and charts resolve the exercise's current preference and fall back to the global setting when the exercise row no longer exists.
 
 `Exercise.note` is nullable and capped at 2,000 characters. It follows the exercise into every future workout and is not copied into sessions. `Exercise.isUnilateral` defaults to false. A unilateral exercise's sets are logged one side at a time.
 
-`WorkoutSession.importKey` identifies an imported workout and is null for native sessions. `structureDirty` records add, edit, replace, remove, or reorder inside an active workout and persists across process death. `WorkoutSession.note` holds an imported Strong workout note and is null for native sessions. `SessionExercise.note` holds an imported historical note for that exercise occurrence. `LoggedSet.side` is `LEFT`, `RIGHT`, or null.
+`WorkoutSession.importKey` identifies an imported workout and is null for native sessions. `structureDirty` records add, edit, replace, remove, or reorder inside an active workout and persists across process death. `WorkoutSession.note` holds an imported Strong workout note and is null for native sessions. `SessionExercise.note` holds the note for that exercise occurrence: currently imported, and writable in native active workouts from Phase 26. `LoggedSet.side` is `LEFT`, `RIGHT`, or null.
 
 Room schema version becomes 4. Migration 2->3 added the two override columns; migration 3->4 adds the note, unilateral, import, dirty, replacement, and side fields plus the unique import-key index. Backup format becomes 3 and adds the same fields. Import accepts formats 1, 2, and 3; formats 1 and 2 default the new fields.
 
@@ -337,7 +373,9 @@ The bodyweight row overrides the add-weight row: weight 0 never increases.
 
 ### 4.4 Technical approach
 
-**Current code map (read first)**
+**Historical code map for Phases 15-22**
+
+The additions below have shipped. Do not implement them again. Section 4.9.1 is the locally verified code map for the new work.
 
 - `app/src/main/java/com/buhat/tracker/data/local/Entities.kt`: Room entities. Phase 16 adds `Exercise.note`, `Exercise.isUnilateral`, `WorkoutSession.note`, `WorkoutSession.importKey`, `WorkoutSession.structureDirty`, `SessionExercise.note`, `SessionExercise.replacesSessionExerciseId`, and `LoggedSet.side`. `SessionExercise.position` is the active-session order.
 - `BuhatDao.kt`: queries. `observeSessionExercises` is ordered by position. Add a session-exercises suspend read and position updates for reordering, an all-exercises flow that includes archived rows for preference lookup, an import-key lookup, and a whole-workout history read.
@@ -421,7 +459,7 @@ The bodyweight row overrides the add-weight row: weight 0 never increases.
 
 **Workout notes and structure edits (Phases 17-18)**
 
-- The persistent exercise note is read from the `Exercise` row in Active Workout and Exercise Library. It is never copied into `SessionExercise`. Imported historical notes live on `SessionExercise.note`.
+- The persistent exercise note is read from the `Exercise` row in Active Workout and Exercise Library. It is never copied into `SessionExercise`. Imported historical notes live on `SessionExercise.note`; Phase 26 also uses that field for native workout-specific notes.
 - Add session structure operations to the repository, all inside `sessionWriteMutex` and one Room transaction:
   - **Add:** choose an exercise and prescriptions, insert at the end, mark `structureDirty`.
   - **Edit:** change sets, rep range, or target RIR, validate with the template rules, mark dirty. Logged sets and working indices are unchanged.
@@ -512,13 +550,13 @@ The bodyweight row overrides the add-weight row: weight 0 never increases.
 - **Reorder with logged sets:** sets stay attached by `sessionExerciseId`; only display order changes.
 - **Reorder with one exercise:** arrows are disabled and no write occurs.
 - **Reorder during rest or process death:** the timer is unaffected; positions are Room rows and restore on launch.
-- **Replace before any logged sets:** the session exercise is updated in place. No replacement link or extra history row is created.
+- **Replace before any logged sets:** the session exercise is updated in place. No replacement link or extra history row is created. From Phase 26, a nonblank workout-specific note requires confirmation before replacement clears it. Cancelling preserves the original exercise and note.
 - **Replace after sets:** completed sets stay under the original row. The replacement row holds later sets and links back through `replacesSessionExerciseId`. Template save-back excludes the replaced row.
 - **Remove with sets:** blocked with a clear message. Remove without sets deletes the row, clears links pointing at it, and renumbers positions.
 - **Finish with a deleted template:** if a custom template was deleted elsewhere, "Update template" recreates it from the session name using the unique-name pattern.
 - **Failed template save-back:** the transaction rolls back, the workout stays active, and the error is shown.
 - **Dirty session after process death:** `structureDirty` is persisted, so the finish prompt still appears.
-- **Note cleared:** blank input stores null and the note disappears from the active card. It is not inherited from history.
+- **Note cleared:** blank input stores null and the note disappears from its active card. Persistent and workout-specific notes are independent. A new session never inherits a workout-specific note from history.
 - **Note too long:** 2,000 characters accepted. Longer input and imported notes block save or preview instead of truncating.
 - **Unilateral with old unsided logs:** unsided sets keep their volume and set counts but seed neither Left nor Right targets.
 - **Unilateral side switch mid-exercise:** the next logged set uses the selected side. Earlier sets keep their side. Rest is unaffected.
@@ -689,6 +727,163 @@ The supplied text contains workout numbers 1 through 33, dated 2026-06-24 throug
 Group by `Workout #` while preserving row order. Each imported session is `FINISHED`, with `startedAt` parsed from `Date` as device local time and `finishedAt = startedAt + duration`. Convert RPE with `10 - RPE`, half-up, clamped to 0..5. Expected RIR for RPE 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10 is 4, 4, 3, 3, 2, 2, 1, 1, 0. Blank RPE stays null. Invalid values block the import. Blank weight on a set row becomes 0.0. Missing reps on a set row block the import. Validate that date, name, and duration are consistent within a group. Skip groups with no working/failure sets and report them. Ignore source set numbers for indexing and assign working indices in row order. Assign synthetic completion timestamps in row order inside the workout's start and finish. Imported sets stay unsided and never seed Left or Right targets. Join multiple note rows for one exercise occurrence with blank lines. A blank note stores null and never inherits from another workout. Use the first nonblank workout note; differing nonblank values in one workout block the import.
 
 Import identity is `strong|<raw exported date-time>|<workout name>`. The raw date text avoids timezone-dependent identity changes. Reject duplicate identities inside one file. Preview skips identities already in the database. Preview everything before writing. Any parse, mapping, range, or unsupported-field error blocks the whole import with no partial writes. Import creates missing custom exercises and all sessions in one transaction and does not call the destructive backup restore path. Only exercises present in the export can be recovered; unused Strong custom exercises remain absent.
+
+### 4.9 New feature handoff: summaries, duplication, sharing, and notes
+
+This section describes planned behavior, not completed work. User choices are recorded in section 3. Minor UI and implementation choices below are assumptions that the implementer may refine without changing those choices. No code, build, emulator run, or image-sharing trial was performed in the planning session.
+
+**Approaches considered:** Extend the existing saved-session flow and render export pages from its data (selected implementation assumption). Persisting a second summary record would duplicate data already stored in Room and add consistency/migration work. Capturing the visible screen would miss offscreen sets and include notes or controls that the user excluded from images. Reusing the session plus a dedicated paginated renderer is the smallest approach that meets the confirmed behavior.
+
+#### 4.9.1 Verified starting point
+
+Buhat is a single-module offline Android app, Kotlin + Compose + Room, with manual dependency injection. Source paths in this subsection are relative to `app/src/main/java/com/buhat/tracker/` unless otherwise stated. Line references describe commit `d0455be`; find the named symbols again if the checkout changes.
+
+| Existing code | Verified behavior | Planned use/change |
+|---|---|---|
+| `ui/screens/ActiveWorkoutScreen.kt:118-160,384-405` | `ActiveWorkoutScreen` observes the active session. Its `ActiveSession` child owns a coroutine scope and disappears when the session becomes FINISHED. `finish` saves and cancels rest, but does not navigate | Put finish completion/navigation ownership above this disappearing child. Open the exact finished session ID once |
+| `data/BuhatRepository.kt:650-685` | `finishSession` serializes through `sessionWriteMutex`, rejects no working sets, optionally saves the template transactionally, commits FINISHED, then clears DataStore rest state | Preserve finish rules and distinguish transaction failure from a rest-cleanup failure after commit |
+| `ui/BuhatApp.kt:78-134,137-194` | Root `NavHost` holds editor routes. Tabs are state inside `TabsScreen`; Active and Progress currently have no summary callbacks | Add a `workout-summary/{sessionId}` route and callbacks from Finish and whole-workout history |
+| `data/local/Entities.kt:86-128` | `WorkoutSession` already stores `startedAt`/`finishedAt`; `SessionExercise` already has `id`, `position`, `note`, and replacement link | Derive summaries and save session notes with no new persisted fields |
+| `data/local/BuhatDao.kt:311-317,430-440` | `FinishedWorkout` relates one session to `HistoryExerciseRows`, each with its exercise row and sets. Existing queries read latest/all finished workouts | Add a single-session, FINISHED-only observable lookup by ID using these relations |
+| `data/BuhatRepository.kt:475-476,736-751`; `domain/Models.kt:23-39` | `history()` returns complete workouts; its domain mapping retains occurrence order but omits `startedAt` and session-exercise IDs | The summary needs the complete selected relation, including timestamps and occurrence IDs. Do not infer duration from set timestamps or load all history just to find one ID |
+| `ui/screens/ProgressScreen.kt:374-430,484-497` | `WholeWorkoutCard` renders occurrence notes and all sets; `HistorySetLine`, `workingPositions`, `analyticsWeight`, and `workoutDate` provide formatting | Add a View summary action to whole-workout cards. Reuse the set-row presentation with only the visibility/extraction needed by the new screen |
+| `domain/Analytics.kt:89-97`; `domain/Models.kt:9-10`; `domain/SessionRules.kt:40-54` | Working/failure rows count toward analytics. `rirLabel` displays 4/5 as `4+`. `formatElapsed` handles hours and clamps negative elapsed time to zero | Add one pure totals calculation following those rules; reuse formatting |
+| `ui/screens/WorkoutsScreen.kt:151-159,266-290`; `data/BuhatRepository.kt:307-323,695-703` | UI exposes Duplicate only on premade cards. `duplicateTemplate` already accepts any source and copies prescriptions with unique copy naming | Expose that same action for custom cards. Existing custom Edit/Delete and premade Duplicate remain |
+| `data/BuhatRepository.kt:356-469,516-553` | New session rows have null notes. Edit uses `copy`; replacement before sets reuses the row; replacement after sets inserts a blank row; removal deletes an unlogged row | Add a guarded session-note write. Clear confirmed notes on in-place replacement, retain original notes on replacement after sets |
+| `ui/screens/ExerciseLibraryScreen.kt`, `ExerciseSettingsDialog`; `domain/ContentRules.kt` | Persistent notes have explicit Save/Cancel, blank normalization, and `MAX_NOTE_LENGTH = 2000` | Reuse conventions. Keep the new workout-note editor separate from persistent Exercise settings |
+| `data/Backup.kt:31,106-117,340,469-485`; `data/local/BuhatDatabase.kt:18` | Schema 4 and backup format 3 already carry and validate `SessionExercise.note` | Add native-note round-trip coverage. No schema/format bump is expected |
+| `app/src/main/AndroidManifest.xml`; `app/build.gradle.kts:118-143` | No share provider exists. AndroidX Core 1.15.0, Compose UI/graphics, and the test dependencies are installed | Add a restricted FileProvider and platform PNG/intent code. No new dependency is expected |
+| `ui/theme/Color.kt`, existing typography/resources | Dark/light app palettes and bundled font system already exist | Summary follows app theme. Export uses the fixed Buhat dark palette and the same typography |
+
+Existing test locations:
+
+- Unit tests: `app/src/test/java/com/buhat/tracker/domain/` (`AnalyticsTest`, `SessionRulesTest`, `UnitsTest`) and `data/BackupTest.kt`.
+- Device data tests: `app/src/androidTest/java/com/buhat/tracker/data/` (`ContentRepositoryTest`, `SessionRepositoryTest`, `HistoryRepositoryTest`, `BackupRepositoryTest`).
+- Device UI tests: `app/src/androidTest/java/com/buhat/tracker/ui/` (`ActiveWorkoutTest`, `ProgressScreenTest`, `ScreenTest`) and `app/src/androidTest/java/com/buhat/tracker/TabNavigationTest.kt`.
+- Full runner: `.opencode/skills/e2e-testing/scripts/run-e2e.ps1`. Test catalog: `.opencode/skills/e2e-testing/references/test-catalog.md`. Load the e2e-testing skill before implementation verification.
+
+#### 4.9.2 Summary flow and calculations
+
+**Flow**
+
+1. Finish keeps the existing structural-change prompt. Both successful choices open the same summary. A workout without working/failure sets still offers discard instead.
+2. Navigate only after the intended session is confirmed FINISHED. Pass its ID, never a “latest workout” query result. Disable duplicate finish requests while the operation is in flight.
+3. The summary is a read-only full-screen route with name snapshot, date, frozen elapsed duration, totals, and exercise occurrences in session order. Within each occurrence, show all logged sets in completion order with type, weight/unit, reps, RIR when present, and existing L/R position labels.
+4. Show a small “Working + failure sets; warmups excluded from totals” explanation. Warmups still appear in the record. Rows with no sets may show “No sets logged” and a saved note, but contribute nothing to totals.
+5. Phase 26 adds native workout-specific notes to this display. Existing imported exercise and workout notes are also readable here. Current persistent exercise notes are not historical notes and are not injected into the summary.
+6. Share opens the Compact/Full preview described below. Closing a summary opened after Finish returns to Workouts. Closing one opened from History returns to that History context. These return destinations are UI assumptions.
+7. Progress > History adds View summary without removing existing expand/delete behavior. Native, older, and Strong-imported finished workouts use the same route.
+
+**Calculation contract**
+
+- Use the saved template/workout name, not the current template record. Renaming or deleting a template does not change the summary heading.
+- Duration is `formatElapsed(startedAt, finishedAt)`, not the time the summary opens. It includes rest, pauses in activity, and background time. Long imported durations may exceed 24 hours and must not wrap.
+- Eligible sets are all WORKING and FAILURE rows across all occurrences and sides. Warmups are excluded from the three totals below.
+- Set count is eligible row count. Each logged Left or Right side counts once. A zero-rep logged working set still counts as a set, matching the current data rules.
+- Rep count is the sum of eligible `reps`. A failure set adds only its recorded reps. Use an aggregate type that cannot overflow on a normal large history import.
+- Volume is the sum of stored `weightKg × reps`, with no unilateral multiplier. Convert the aggregate once to the global unit using existing formatting, not each rounded display value.
+- Exercise count is distinct `exerciseId` values with eligible sets (assumption). A unilateral exercise counts once. Repeated occurrences count once in this number but remain separate in the detailed list.
+- Per-set weights use the exercise's current effective unit, including archived exercises, with global fallback when missing. Aggregate volume uses the global unit.
+- A bodyweight set contributes sets and reps, with zero volume when external weight is zero.
+
+**Small implementation**
+
+- Add a FINISHED-only DAO query by session ID returning the existing `FinishedWorkout` relation, and a repository read for the summary. Keep occurrence IDs and positions so notes and repeated rows cannot be merged accidentally.
+- Add the small pure totals helper in `domain/` (proposed `WorkoutSummary.kt`) and a screen in `ui/screens/WorkoutSummaryScreen.kt`. Those names are proposed, not existing files.
+- Reuse the existing set-line component, effective-unit lookup, duration/date/RIR formatting, cards, and typography. Extract only presentation shared by this screen and history.
+- A callback added at the end of `finish` inside the existing `ActiveSession` scope is insufficient: its parent stops composing it on FINISHED. Own the finish operation and completion callback in a surviving parent or lifecycle owner, and test the real Room emission timing.
+- Keep the repository transaction atomic for template update plus finish. If it fails, remain active and show the error. If the transaction committed but DataStore/timer cleanup then fails, preserve the saved workout, show its summary with a cleanup error/retry, and do not ask the user to finish a second time.
+- Retain the session ID in navigation state through Activity recreation. After process death between commit and navigation, the workout remains recoverable from History; no new durable “pending summary” setting is required.
+- Loading, missing/deleted workout, and read errors must be distinct. A missing route ID never falls back to another workout. Read errors allow retry and back.
+
+#### 4.9.3 Custom-template duplication
+
+- Add Duplicate template to custom cards alongside Edit and Delete, calling the existing `duplicateTemplate`.
+- Preserve ordered exercise IDs, working sets, rep range, and target RIR. Create new template and template-exercise row IDs. The referenced exercise-library rows remain shared, including their persistent preferences.
+- Keep existing names such as `Push Day A (copy)` and `Push Day A (copy 2)`. The new copy is editable, and editing/deleting it cannot alter the source template, active snapshots, or history.
+- Stay on the current Workouts filter; a custom copy is visible in All and My templates. Renaming uses the existing editor. Do not introduce a second copying implementation.
+- A failed save shows the existing error and does not leave a partial copy. Rapid taps should not launch overlapping copy writes from one card.
+
+#### 4.9.4 Workout-specific exercise notes
+
+**Editing**
+
+- Under the selected exercise in Active, distinguish the existing persistent cue from “This workout's note”. Provide Add note/Edit note, a multiline field, Save, and Cancel.
+- The editor is keyed by `SessionExercise.id`, not only `exerciseId`. Switching exercises, delayed Room emissions, and Activity recreation must not transfer a draft to another occurrence.
+- Save explicitly writes the occurrence's `SessionExercise.note`. Validate the 2,000-character limit using the existing convention, retain entered content on write failure, and normalize blank/whitespace-only input to null. Do not silently truncate.
+- Saved notes survive process death. Drafts survive Activity recreation using the current dialog patterns; unsaved drafts are not promised across a full process kill.
+- Add a repository operation such as `saveSessionExerciseNote(id, note)` using `sessionWriteMutex` and the existing ACTIVE checks. Update only that row's note. It must not set `structureDirty`, alter prescriptions, or update `Exercise.note`.
+- Notes cannot be edited after Finish, including imported notes. The summary and whole-workout history read the saved field. Starting another workout starts its session notes blank. Persistent cues remain available through Exercise settings.
+
+**Structural changes**
+
+- Reorder and prescription edits keep the note attached to the same occurrence.
+- Replace after any logged sets: keep the original row's sets and note. The replacement starts with a null session note, using the current insert-new-row behavior.
+- Replace before any sets, no session note: keep the existing in-place replacement.
+- Replace before any sets, nonblank session note: after choosing the new exercise, ask whether to replace it and remove the original note. Cancel changes nothing. Confirm clears the note in the same transaction as replacement. Never carry it into the new exercise or clear the persistent cue.
+- Make the destructive choice explicit at the repository boundary as well as the UI. A caller that has not confirmed note removal must not accidentally erase a noted row. Recheck the row's current sets and note under the mutex before applying the chosen path.
+- Remove an unlogged exercise with a note: the removal confirmation explicitly includes its workout note. Cancel preserves it. A row with logged sets still cannot be removed.
+- Template save-back never copies session notes into a template or the exercise library. Note-only changes never trigger the template update prompt.
+- Discard deletes the workout and its session notes under the existing confirmation. Existing persistent notes are unaffected.
+
+**Compatibility**
+
+Schema 4, backup format 3, and Strong parsing already support the field. Exercise cues and imported notes must remain byte-for-byte unchanged by this feature. Verify a native note round trip through the existing backup mapping, including old format-1/2 imports defaulting to null. Do not add a migration for behavior that uses an existing column.
+
+#### 4.9.5 Compact and Full record image sharing
+
+**User flow and content**
+
+1. Tap Share on any finished summary.
+2. A preview defaults to Compact and offers Full record. Mode choice is local to this preview (assumption).
+3. Compact contains Buhat branding, workout name/date/duration, the same exercise/set/rep/volume totals, and names of exercises with performed sets. Keep occurrence order, including repeated names where separate occurrences were performed.
+4. Full record contains the same header/totals plus every performed set, including warmups, with the same type, weight, unit, reps, RIR, and side labels as the in-app summary. Exercises with no sets are omitted from both image modes.
+5. Both modes exclude persistent notes, session-exercise notes, imported workout notes, profile name/photo/body measurements, and app controls. Do not capture the screen as a screenshot.
+6. Preview all numbered pages, show the page count, and offer Share. The chosen mode produces readable 4:5 pages. Compact normally fits one page, but long names/lists must also paginate rather than silently truncate.
+7. Send the generated PNGs through Android's share sheet. Cancelling preview or the chooser does not change workout data. A chooser launch is not proof that the user posted anything.
+
+**Rendering**
+
+- Use 1080 × 1350 pages (assumption) with fixed Buhat dark theme colors from `ui/theme/Color.kt` and the bundled font. Preview controls follow the current light/dark app theme.
+- Use platform `Bitmap`/`Canvas` and measured text layout, such as `StaticLayout`, for offscreen export. This avoids depending on the visible portion of a scrolling Compose screen or adding an image library.
+- Build page content from the same calculated summary and formatted set records used on screen. Do not recompute totals independently for sharing.
+- Measure wrapped text before paging. Keep an exercise heading with at least its first set. If an exercise continues onto another page, repeat its heading with “continued”. Repeat enough workout identity and page numbering to identify each image. Never split a set record, drop rows, or shrink all text to force a single page.
+- Freeze the workout data, mode, and effective units for one preview/share generation. A mode change regenerates the preview. If the source disappears, invalidate the preview and show the missing-workout state instead of sharing stale files. Share the same files that were previewed.
+- Render/compress one full-size page at a time on an appropriate background dispatcher; do not retain a bitmap for every page. Load previews lazily. Show a busy state and prevent overlapping generations.
+- A render/write failure leaves the summary usable and permits retry. Delete only incomplete files from that failed generation. Never report a completed share without valid nonempty images.
+
+**Android handoff**
+
+- Proposed new code: a small `ui/WorkoutSummaryShare.kt` renderer/share helper and `app/src/main/res/xml/workout_share_paths.xml`. Keep drawing, page layout, and file sharing together unless their size genuinely requires a split.
+- Use the already installed AndroidX Core FileProvider. Declare authority `${applicationId}.workout-share`, `exported=false`, and URI grants. Expose only a dedicated `cacheDir/workout-share/` subdirectory, not the whole cache or filesystem.
+- Use PNG MIME type, `content://` URIs, read grants, and ClipData. Use `ACTION_SEND` with `EXTRA_STREAM` for one page and `ACTION_SEND_MULTIPLE` with ordered streams for multiple pages, wrapped in a chooser.
+- Do not add network, broad storage, or media-library permissions. The receiver app handles its own posting/network behavior.
+- Use unique per-generation file names, without note or profile content. Keep files after launching the chooser because the receiving app may read asynchronously. Prune expired generations on a later share (24-hour retention is an assumption), leaving the current preview/generation intact.
+- Handle no compatible receiver, missing files, storage failures, cancellation, and return from the chooser without losing the summary.
+- Receiving apps may impose their own image-count or import limits. Validate one-page and multipage handoff on a real installed social app before release. Do not promise direct publishing, a posting confirmation, or universal carousel support.
+
+#### 4.9.6 Hand-computed acceptance fixture
+
+Create a finished 45-minute session with these ordered occurrences. Each row below is a fixture specification, not generated test output.
+
+| Occurrence | Performed sets | Workout-specific note |
+|---|---|---|
+| Bench Press, first occurrence | Warmup 40 kg × 10; Working 80 kg × 8, RIR 2; Failure 80 kg × 6, RIR 0 | `Bench note only` |
+| Unilateral Cable Raise | Working Left 10 kg × 12, RIR 4; Working Right 10 kg × 10, RIR null | `Cable note only` |
+| Push-up | Working 0 kg × 15 | null |
+| Bench Press, later occurrence | Working 60 kg × 10 | `Second bench occurrence` |
+| Calf Raise | Warmup 20 kg × 5 only | null |
+| Unperformed exercise | No sets | `Skipped today` |
+
+Expected summary:
+
+- **3 exercises**, **6 working/failure sets**, **61 reps**, **1,940 kg volume**, **45:00 duration**.
+- Calculation: reps = 8 + 6 + 12 + 10 + 15 + 10 = 61. Volume = 640 + 480 + 120 + 100 + 0 + 600 = 1,940 kg.
+- The detailed record contains all **8 performed sets**, including both warmups. Both Bench occurrences and their notes remain separate. Calf Raise and the unperformed row do not increase the exercise total.
+- Setting Bench Press to lb renders 80 kg as **176.4 lb** and 60 kg as **132.3 lb**, while volume remains **1,940 kg** with the global unit set to kg. Switching global to lb changes aggregate volume to **4,277 lb** with current formatting and leaves canonical values unchanged.
+- Left/Right are separate set rows, not a multiplier; RIR 4 renders `4+`, and null RIR has no invented value.
+- Compact exports the performed exercise names without set detail. Full exports all eight set records. Neither exports any fixture note, even though notes are visible in-app.
+- Add enough long-name exercises/sets to force multiple image pages. Verify every set ID appears exactly once in the full page-content model, every rendered row fits its page, and the actual PNG preview is readable at phone size. Do not use the production totals helper to generate expected test values.
 
 ## 5. Phase-by-phase roadmap
 
@@ -1358,6 +1553,136 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Decision gate:** None. Visual check at 1.0x and 1.3x font scale in dark and light themes before release.
 
+### Phase 24 - Finished-workout summary
+
+**Outcome:** Finish opens the exact saved workout's detailed summary, and History can reopen it later.
+
+**Prerequisites:** Phase 23 source baseline and a fresh automated baseline run. The unfinished Phase 14/22 phone checks remain release gates, not a reason to repeat their implementation.
+
+**Work**
+
+- [x] Read `AGENTS.md`, section 4.9, the cited finish/navigation/history code, and the relevant existing tests. Use Graphify first when available and verify results against the local checkout.
+- [x] Add the pure totals helper and hand-expected tests using section 4.9.6, including warmups, failure, both sides, zero weight, zero reps, repeated IDs, and empty exercise rows.
+- [x] Add the selected FINISHED-workout DAO/repository flow using existing relations, including timestamps and occurrence identities. Verify ACTIVE, missing, and deleted IDs never produce another workout.
+- [x] Add the summary screen, using snapshot names, frozen duration, existing formatting, all set records, and imported notes. Add loading/error/missing states.
+- [x] Wire the root route and History action. Retain History mode on return and return to Workouts after the auto-opened summary.
+- [x] Move finish completion ownership above `ActiveSession` so the Room transition cannot cancel the navigation callback. Keep dirty-template choices, no-working-set behavior, and rest cancellation.
+- [x] Cover commit failure versus post-commit rest-cleanup failure, repeated taps, Activity recreation, and history recovery after process death.
+- [x] Add/extend unit tests and `HistoryRepositoryTest`, `ActiveWorkoutTest`, `ProgressScreenTest`, and navigation tests. Add a focused `WorkoutSummaryScreenTest` if separate screen coverage is clearer.
+- [x] Update the test catalog and run the required unit/device suites.
+
+**Acceptance checks**
+
+- The section 4.9.6 fixture produces exactly 3 exercises, 6 sets, 61 reps, 1,940 kg, and 45:00, with all eight performed records readable.
+- Both successful finish-prompt branches open that workout once. A failed transaction, cancelled prompt, or discard opens no summary.
+- A persisted FINISHED session remains accessible even if timer cleanup fails. The user sees the cleanup error rather than a false “workout not saved” message.
+- Opening a different saved/native/imported workout from History displays that ID's data and duration. Renamed/deleted templates do not change snapshot names.
+- Rotation preserves the route. A deleted workout has an explicit missing state. No new schema or backup version is introduced.
+- Dark/light themes, mixed units, long names, and 1.3x text scaling remain readable.
+
+**Decision gate:** If a surviving parent scope cannot reliably deliver completion under the real navigation lifecycle, use a lifecycle owner already supported by the app's stack and prove it with the finish-emission regression test before continuing. Do not add a permanent pending-summary database field as a workaround.
+
+**Result (automated):** 2026-12-09. Full E2E suite passes: 171 unit tests and 293 device tests, 0 failed, 0 skipped, INTERNET permission absent. Phase 24 adds 5 unit tests for totals and 12 device tests: 6 for the summary screen, 3 for selected finished-workout reads, and 3 for finish navigation. No schema, entity, DataStore, or backup change. Manual process-death recovery and 1.3x text-scale checks remain release gates, not automated claims.
+
+### Phase 25 - Duplicate custom templates
+
+**Outcome:** Custom templates can be duplicated from their card menu using existing copy behavior.
+
+**Prerequisites:** Existing Phase 2 template functionality. Independent of Phase 24 production files.
+
+**Work**
+
+- [ ] Expose Duplicate template on custom cards in `WorkoutsScreen.kt`, retaining Edit and Delete.
+- [ ] Reuse `duplicateTemplate`; keep unique naming, immediate save, current filter, and existing error presentation. Guard overlapping copy requests from one card.
+- [ ] Extend `ContentRepositoryTest` and the existing Workouts coverage in `ui/ScreenTest.kt` for a custom source with reordered exercises and varied prescriptions.
+- [ ] Check repeated duplication naming, new IDs, source independence, failed-save rollback, and normal premade duplication.
+- [ ] Update the test catalog and run the required suites.
+
+**Acceptance checks**
+
+- Duplicate a custom template twice: `(copy)` and `(copy 2)` are editable custom templates with the source order, exercise references, sets, rep ranges, and target RIR.
+- Edit and delete a copy; the source and its finished/active workouts are unchanged.
+- Both All and My templates expose the action and show the copy. Premade copy behavior still works.
+
+### Phase 26 - Workout-specific exercise notes
+
+**Outcome:** Native workouts preserve separate notes for each exercise occurrence alongside persistent cues.
+
+**Prerequisites:** Existing schema 4 and backup 3. Phase 24 for the final summary integration. Land serially with Phase 24 because both change Active and history-facing code.
+
+**Work**
+
+- [ ] Add the mutex-guarded ACTIVE-only repository note operation using `SessionExercise.note`, with the existing length limit and blank normalization.
+- [ ] Add the keyed Add/Edit workout note dialog and clearly distinguish it from the persistent Exercise settings note.
+- [ ] Preserve saved/draft identity on exercise switching and recreation, retain text on save failure, and block finish while a note save is in flight.
+- [ ] Keep notes on reorder and prescription edit. Keep the original note after replacement with sets and start the replacement blank.
+- [ ] Implement Q8's confirmation before replacing a noted exercise with no sets. Clear the note atomically only on confirmed replacement, and guard the repository against unconfirmed destructive calls.
+- [ ] Include the session note in an unlogged exercise's removal confirmation. Keep current removal restrictions for rows with sets.
+- [ ] Verify summary and whole-workout history display the stored native note. Note edits must not set `structureDirty` or enter template save-back.
+- [ ] Extend `SessionRepositoryTest`, `ActiveWorkoutTest`, summary/history UI tests, and `BackupRepositoryTest` for native notes, imported-note preservation, isolation, failure, and restore.
+- [ ] Update the test catalog and run the required suites. Keep schema/backup versions unchanged.
+
+**Acceptance checks**
+
+- Two exercise notes differ within a session, survive finish/restart/backup restore, and do not change either persistent cue or another workout.
+- A fresh session starts with blank workout notes. Existing recurring cues remain visible.
+- 2,000 characters saves; 2,001 is rejected without data loss; clearing stores null. A failed write leaves the editor retryable.
+- Cancel replacement of an unlogged noted exercise: identity and note stay unchanged. Confirm: replacement has a null session note, and no extra historical row is created.
+- Replace after sets: original sets/note stay under the original exercise, and the new exercise starts blank.
+- Notes alone do not cause a template update prompt. A stale save after Finish is rejected. Finished/imported notes remain read-only.
+
+### Phase 27 - Compact and Full record image sharing
+
+**Outcome:** Any saved workout can produce readable Compact or Full record PNG pages and hand them to Android's share sheet.
+
+**Prerequisites:** Phase 24 summary data/formatting and Phase 26 note handling to verify image exclusions. No dependency on Phase 25.
+
+**Work**
+
+- [ ] Implement one measured, paginated image renderer using section 4.9.5's content contract and fixed 1080 × 1350 export size.
+- [ ] Add Compact/Full preview, page count/navigation, generation state, and the Share action. Preview and send the same generated files.
+- [ ] Add the cache-only FileProvider manifest entry and XML path. Generate PNG content URIs with narrow read grants.
+- [ ] Implement single/multiple image intents, ordered streams/ClipData, chooser cancellation, unavailable receiver, I/O failures, and safe cache retention.
+- [ ] Add independent expected-content/page-boundary tests and device tests for nonempty PNG dimensions, note/profile exclusion, usable URIs/MIME/grants, and real summary-to-preview flow.
+- [ ] Verify one-page and multipage previews with long names, many sets, mixed units, RIR, both sides, warmups, and imported workouts.
+- [ ] Update the test catalog and run the required suites.
+
+**Acceptance checks**
+
+- Compact and Full use identical summary totals. Full contains every performed set exactly once across its ordered pages.
+- Page boundaries do not clip headings/records or shrink text to an unreadable size. Long compact lists also paginate.
+- Notes and profile data do not enter the export content, filename, or share text. They remain visible only where intended in-app.
+- A one-page export uses `ACTION_SEND`; multipage uses `ACTION_SEND_MULTIPLE`. Actual PNG streams can be opened with the granted content URIs.
+- Choosing/cancelling a receiver leaves the workout and summary intact. Failure permits retry without a partial share.
+- Generation runs without network access or new runtime permissions and does not retain a full-size bitmap per page.
+
+**Decision gate:** Test both modes and a multipage handoff with a real installed social app before release. If that receiver rejects multiple images, record the limitation and use the existing Compact alternative for that receiver. Do not silently omit pages or add a platform-specific publishing integration.
+
+### Phase 28 - Integrated validation and release readiness
+
+**Outcome:** The four features work together with preserved data and a documented release-ready result.
+
+**Prerequisites:** Phases 24-27. Existing unresolved Phase 14/22 checks and the Phase 23 visual check must pass before a release is declared ready.
+
+**Work**
+
+- [ ] Run the full isolated unit + Room + Compose suite via the existing runner. Record fresh counts and failures, not the historical baseline counts.
+- [ ] Exercise the real path: duplicate custom template, start it, write distinct notes, log warmup/working/failure and both sides, finish through each template-prompt choice, inspect summary, share both modes, reopen from History.
+- [ ] Compare the section 4.9.6 totals and image content with the hand calculations. Use an additional valid native-note workout for backup round-trip verification.
+- [ ] Check process kill after saving a note, during an active workout, and after finishing. Verify saved notes/workouts survive and History can reopen the finished result.
+- [ ] Verify dark/light screens at 1.0x and 1.3x text scale, long names, readable preview pages, 48dp controls, and real recipient readability after sharing.
+- [ ] Complete the outstanding release gates recorded under Phases 14, 22, and 23. Do not relabel historical unrun checks as passing.
+- [ ] When a release is authorized, select the next version, use the existing signing/release verifier, install over the prior release with data intact, and confirm no INTERNET or broad storage permission.
+- [ ] Update phase results and the test catalog with actual evidence. Leave failed/unrun checks open.
+
+**Acceptance checks**
+
+- All four new success criteria and the regressions above pass on the current code, with fresh full-suite evidence.
+- Existing persistent notes, imported notes, template save-back, progression, rest, analytics, and backups still work.
+- Summary totals and exported totals agree in kg and lb. Native workout notes survive backup restore without a format bump.
+- A real receiving app opens every handed-off page in order at a readable size.
+- Release readiness is not claimed until the remaining historical manual gates and new device-sharing gate pass.
+
 ### 5.1 Traceability
 
 | Requirement | Planned work | Acceptance evidence |
@@ -1398,15 +1723,31 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 | Strong CSV import | Phase 21 | Preview, mapping, notes, RPE conversion, duplicate skip, and transactional rollback pass |
 | New feature release | Phase 22 | Full suites, real-data migration, release install, and backup round trip pass |
 | Active last-session reference | Phase 23 | `ActiveWorkoutTest` covers source agreement, warmup and working rows, hidden empty state, effective unit, side labels, collapse, and read-only behavior; full suite passes |
+| Automatic/reopenable workout summary, including every set | Phase 24 | `WorkoutSummaryTest` covers the hand-calculated totals; `WorkoutSummaryScreenTest` covers both history entry and back, recreation, deletion, units, read retry, and cleanup retry; `ActiveWorkoutTest` covers both finish choices, commit confirmation, repeated taps, and return to Workouts; full suite passes |
+| Duplicate custom templates | Phase 25 | Planned: custom-source repository and UI copy tests, preserved prescriptions/order, distinct IDs, unique names, source independence |
+| Separate workout-specific exercise notes | Phase 26 | Planned: isolated note save/clear/restart/restore, native/imported preservation, read-only finish, confirmed note removal on unlogged replacement |
+| Compact and Full record social images | Phase 27 | Planned: mode content, pagination, actual PNG and URI/intent checks, note/profile exclusions, real receiving-app handoff |
+| Integrated new-feature verification | Phase 28 | Planned: full suites, end-to-end flow, hand calculations, backup round trip, real phone and remaining release gates |
 
 ## 6. Dependencies, remaining uncertainties, and next step
 
 ### Dependencies and parallel work
 
-- Completed: Phases 0-22 automated verification and Phase 23. Phase 14 manual checks 10-13, the visual pass, and the Phase 22 manual checks remain.
-- Remaining critical path: Phase 22 manual checks and release, plus the Phase 23 visual check. Phase 23 has no data-layer dependency.
+- Completed: Phases 0-22 automated verification, Phase 23, and Phase 24. Phase 14 manual checks 10-13, the visual pass, and the Phase 22 manual checks remain.
+- New feature path: Phase 24 summary -> Phase 26 notes -> Phase 27 image sharing -> Phase 28 integrated checks. Phase 25 duplication can land independently, but must finish before Phase 28.
+- Phase 24 and Phase 26 both touch `ActiveWorkoutScreen.kt`, `BuhatRepository.kt`, `BuhatDao.kt`, and summary/history tests, so do not edit them in parallel. Freeze the summary data contract and finish callback before image work.
+- Phase 25 primarily touches `WorkoutsScreen.kt`, `ContentRepositoryTest`, and `ScreenTest`. It can run separately from summary work once shared test-catalog edits and any repository changes have an owner. This is an independence assessment, not an instruction to spawn implementation agents.
+- Remaining release path includes the old Phase 22 manual checks, the Phase 23 visual check, and Phase 28. Historical release checks are not completed by new automated tests.
 - Phase 20 depends on notes, sides, and replacement display. Phase 21 depends on the data model and whole-workout history. Phase 22 follows all new phases. Phase 23 shares `domain/Progression.kt` and `ui/screens/ActiveWorkoutScreen.kt` with Phases 3, 12, 13, and 19; it landed after Phase 22, so the release verification stays valid.
 - Shared contracts to freeze before parallel work: the side-aware domain signatures, the import identity string, and the new dialog and screen test tags. The schema 4 fields, `SetSide`, the note cap, `BACKUP_FORMAT_VERSION = 3`, and the finish prompt states are implemented and frozen.
+
+### New-work uncertainty map
+
+- **Settled facts:** Schema 4 and backup 3 already store session notes and timestamps. Custom duplication exists in the repository but is absent from custom menus. Finish currently has no summary route. Verified against local source on 2026-12-08.
+- **Settled user decisions:** Q1-Q8 are recorded in section 3. No recommendation or unanswered option is treated as agreement.
+- **Questions:** None blocking the planned product behavior. Implementation choices labeled Assumption may be refined within the confirmed scope.
+- **Still unclear:** Actual multipage recipient behavior, rendered page readability, current test-run status, and the old physical-phone/Strong release checks. Phases 24, 27, and 28 have bounded validation gates for these; they are not claimed as verified.
+- **Excluded:** Product implementation during this planning session. For future implementation, direct social posting/accounts, editable finished notes, whole-workout note editing, image customization, and gallery export remain excluded.
 
 ### Remaining uncertainties and assumptions
 
@@ -1440,7 +1781,7 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 - Unilateral sets alternate sides by default. The user can change the side before saving a set.
 - Progression positions are counted per side. The stored global working index stays a completion-order index.
 - Side-specific PRs, e1RM, and charts are separate. Unsided sets do not seed either side and are excluded from side-filtered charts. Side-specific filtering in Home and Progress is part of this work.
-- The persistent note appears on the active exercise card. History shows imported historical notes, not the current persistent note.
+- The persistent note appears on the active exercise card. History shows saved occurrence notes, including native notes after Phase 26, never the current persistent cue.
 - Imported sessions use the sentinel template id `strong-import` and the Strong workout name as their display name. They do not create templates.
 - An imported workout is identified by source app, raw exported date-time, and workout name. `Workout #` alone is not trusted as stable.
 - Strong dates represent the workout start. Finish time is start plus duration. This needs confirmation against the user's Strong history before release.
@@ -1483,4 +1824,12 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 
 ### Next step
 
-Phase 23 is complete. Next are the Phase 22 manual checks on the real phone: the real Strong export, physical-phone process kill, rest and vibration checks, manual checks 10-19, and the visual pass. The Phase 23 card needs its 1.0x and 1.3x font-scale visual check in dark and light themes before the next release.
+This session's deliverable is this roadmap only. Do not start implementation without a new instruction.
+
+When implementation is requested, start Phase 24 by checking the current branch/diff and cited files, loading the project's implementation/testing instructions, and running the isolated baseline:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .opencode/skills/e2e-testing/scripts/run-e2e.ps1
+```
+
+Then implement the summary totals and selected-session read with the section 4.9.6 fixture before wiring Finish. Proceed through the dependencies above. Existing Phase 22 phone checks still include the real Strong export, physical-phone process kill/rest/vibration, manual checks 10-19, and the visual pass. Phase 23 also needs its dark/light 1.0x and 1.3x visual check before release.
