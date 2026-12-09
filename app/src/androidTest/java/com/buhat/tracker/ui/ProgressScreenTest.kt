@@ -88,7 +88,9 @@ class ProgressScreenTest {
         log("Failure", "80", "8")
         compose.onNodeWithTag("active-menu").performScrollTo().performClick()
         compose.onNodeWithText("Finish workout").performClick()
-        awaitTag("active-empty")
+        awaitTag("screen-WorkoutSummary")
+        compose.onNodeWithTag("back").performClick()
+        awaitTag("screen-Workouts")
         val session = runBlocking { container.repository.history().first().single() }
 
         compose.onNodeWithTag("tab-Home").performClick()

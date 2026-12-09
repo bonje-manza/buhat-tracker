@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
@@ -102,6 +103,12 @@ class ActiveWorkoutTest {
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun closeSummary() {
+        awaitTag("screen-WorkoutSummary")
+        compose.onNodeWithTag("back").performClick()
+        awaitTag("screen-Workouts")
     }
 
     private fun awaitText(text: String) {
@@ -428,7 +435,7 @@ class ActiveWorkoutTest {
         awaitTag("set-row-1")
         compose.onNodeWithTag("active-menu").performScrollTo().performClick()
         compose.onNodeWithText("Finish workout").performClick()
-        awaitTag("active-empty")
+        closeSummary()
         startPushDayA()
         awaitTag("exercise-note")
         compose.onNodeWithTag("exercise-note").assertTextEquals("Keep elbows tucked")
@@ -572,7 +579,7 @@ class ActiveWorkoutTest {
         compose.onNodeWithText("Finish workout").performClick()
         awaitTag("finish-prompt")
         compose.onNodeWithTag("finish-this-workout-only").performClick()
-        awaitTag("active-empty")
+        closeSummary()
         runBlocking {
             val history = container.repository.history().first().single()
             assertEquals(listOf("Cable Fly", "Bench Press", "Incline Dumbbell Press"),
@@ -759,7 +766,7 @@ class ActiveWorkoutTest {
         compose.onNodeWithText("Finish workout").performClick()
         awaitTag("finish-prompt")
         compose.onNodeWithTag("finish-this-workout-only").performClick()
-        awaitTag("active-empty")
+        closeSummary()
 
         runBlocking {
             val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
@@ -800,7 +807,7 @@ class ActiveWorkoutTest {
         compose.onNodeWithText("Finish workout").performClick()
         awaitTag("finish-prompt")
         compose.onNodeWithTag("finish-this-workout-only").performClick()
-        awaitTag("active-empty")
+        closeSummary()
 
         runBlocking {
             val history = ApplicationProvider.getApplicationContext<BuhatApplication>()
@@ -856,7 +863,7 @@ class ActiveWorkoutTest {
         compose.onNodeWithText("Finish workout").performClick()
         awaitTag("finish-prompt")
         compose.onNodeWithTag("finish-update-template").performClick()
-        awaitTag("active-empty")
+        closeSummary()
 
         runBlocking {
             val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
@@ -896,7 +903,7 @@ class ActiveWorkoutTest {
 
         container.database.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_finish_template")
         compose.onNodeWithTag("finish-update-template").performClick()
-        awaitTag("active-empty")
+        closeSummary()
         runBlocking {
             assertNull(container.repository.activeSession().first())
             assertNotNull(container.repository.templates().first().singleOrNull { it.name == "Push Day A (copy)" })
@@ -926,7 +933,85 @@ class ActiveWorkoutTest {
         container.database.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_finish_session")
         compose.onNodeWithTag("active-menu").performScrollTo().performClick()
         compose.onNodeWithText("Finish workout").performClick()
-        awaitTag("active-empty")
+        closeSummary()
+    }
+
+    @Test
+    fun finishOpensTheSavedWorkoutSummaryAndBackReturnsToWorkouts() {
+        startPushDayA()
+        compose.onNodeWithTag("weight-input").performScrollTo().performTextReplacement("80")
+        compose.onNodeWithTag("reps-input").performScrollTo().performTextReplacement("8")
+        compose.onNodeWithTag("log-set").performScrollTo().performClick()
+        awaitTag("set-row-1")
+
+        compose.onNodeWithTag("active-menu").performScrollTo().performClick()
+        compose.onNodeWithText("Finish workout").performClick()
+        awaitTag("screen-WorkoutSummary")
+        compose.onNodeWithTag("summary-name").assertTextEquals("Push Day A")
+        val saved = runBlocking {
+            ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository.history().first().single()
+        }
+        assertEquals(1, saved.exercises.first().sets.size)
+
+        compose.onNodeWithTag("back").performClick()
+        awaitTag("screen-Workouts")
+        compose.onNodeWithTag("screen-WorkoutSummary").assertDoesNotExist()
+        runBlocking {
+            assertNull(
+                ApplicationProvider.getApplicationContext<BuhatApplication>()
+                    .container.repository.activeSession().first(),
+            )
+        }
+    }
+
+    @Test
+    fun finishDoesNotNavigateUnlessSessionIsConfirmedFinished() {
+        startPushDayA()
+        val container = ApplicationProvider.getApplicationContext<BuhatApplication>().container
+        runBlocking {
+            val id = container.repository.activeSession().first()!!.id
+            val bench = container.repository.sessionExercises(id).first().first()
+            container.repository.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
+        }
+        container.database.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER ignore_finish BEFORE UPDATE ON WorkoutSession " +
+                "WHEN NEW.status = 'FINISHED' BEGIN SELECT RAISE(IGNORE); END",
+        )
+        compose.onNodeWithTag("active-menu").performClick()
+        compose.onNodeWithText("Finish workout").performClick()
+        awaitTag("finish-error")
+        compose.onNodeWithTag("screen-WorkoutSummary").assertDoesNotExist()
+        assertNotNull(runBlocking { container.repository.activeSession().first() })
+    }
+
+    @Test
+    fun doubleTappingFinishOpensOneSummary() {
+        startPushDayA()
+        compose.onNodeWithTag("weight-input").performScrollTo().performTextReplacement("80")
+        compose.onNodeWithTag("reps-input").performScrollTo().performTextReplacement("8")
+        compose.onNodeWithTag("log-set").performScrollTo().performClick()
+        awaitTag("set-row-1")
+        compose.onNodeWithTag("edit-session-exercise").performScrollTo().performClick()
+        awaitTag("session-sets")
+        compose.onNodeWithTag("session-sets").performTextReplacement("4")
+        compose.onNodeWithTag("save-session-exercise").performClick()
+        awaitPrescription("Bench Press", 4, 6, 8)
+
+        compose.onNodeWithTag("active-menu").performScrollTo().performClick()
+        compose.onNodeWithText("Finish workout").performClick()
+        awaitTag("finish-prompt")
+        compose.onNodeWithTag("finish-this-workout-only").performTouchInput { doubleClick() }
+        awaitTag("screen-WorkoutSummary")
+        compose.onNodeWithTag("back").performClick()
+        awaitTag("screen-Workouts")
+        compose.onNodeWithTag("screen-WorkoutSummary").assertDoesNotExist()
+        runBlocking {
+            assertEquals(
+                1,
+                ApplicationProvider.getApplicationContext<BuhatApplication>()
+                    .container.repository.history().first().size,
+            )
+        }
     }
 
     @Test

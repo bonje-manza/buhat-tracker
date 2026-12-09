@@ -90,7 +90,9 @@ fun BuhatApp(
                 onOpenLibrary = { nav.navigate("library") },
                 onNewTemplate = { nav.navigate("template/new") },
                 onEditTemplate = { id -> nav.navigate("template/$id") },
-                onOpenSummary = { id -> nav.navigate("workout-summary/$id") },
+                onOpenSummary = { id, cleanupFailed ->
+                    nav.navigate("workout-summary/$id?cleanupFailed=$cleanupFailed")
+                },
             )
         }
         composable(
@@ -101,6 +103,7 @@ fun BuhatApp(
                 repository = repository,
                 sessionId = entry.arguments?.getString("sessionId").orEmpty(),
                 cleanupFailed = entry.arguments?.getBoolean("cleanupFailed") ?: false,
+                restTimer = restTimer,
                 onBack = { nav.popBackStack() },
             )
         }
@@ -160,7 +163,7 @@ private fun TabsScreen(
     onOpenLibrary: () -> Unit,
     onNewTemplate: () -> Unit,
     onEditTemplate: (String) -> Unit,
-    onOpenSummary: (String) -> Unit,
+    onOpenSummary: (String, Boolean) -> Unit,
 ) {
     var selected by rememberSaveable { mutableStateOf(BuhatTab.Home) }
     var progressExerciseId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -199,6 +202,10 @@ private fun TabsScreen(
                     repository = repository,
                     restTimer = restTimer,
                     onStartWorkout = { selected = BuhatTab.Workouts },
+                    onOpenSummary = { id, cleanupFailed ->
+                        selected = BuhatTab.Workouts
+                        onOpenSummary(id, cleanupFailed)
+                    },
                 )
                 BuhatTab.Progress -> ProgressScreen(
                     repository = repository,
@@ -206,7 +213,7 @@ private fun TabsScreen(
                     onSelectExercise = { progressExerciseId = it },
                     rangeIndex = progressRange,
                     onSelectRange = { progressRange = it },
-                    onOpenSummary = onOpenSummary,
+                    onOpenSummary = { onOpenSummary(it, false) },
                 )
             }
         }

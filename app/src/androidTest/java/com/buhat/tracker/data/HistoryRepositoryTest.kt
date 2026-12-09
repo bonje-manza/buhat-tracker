@@ -92,6 +92,7 @@ class HistoryRepositoryTest {
         val newer = container.recordBenchWorkout()
         val stored = repo.session(older)!!
         val occurrences = repo.sessionExercises(older).first()
+        container.database.dao().updateSession(stored.copy(note = "Imported workout", importKey = "strong:summary"))
         container.database.dao().updateSessionExercise(occurrences.first().copy(note = "Bench note only"))
 
         val selected = repo.finishedWorkout(older).first()!!
@@ -99,7 +100,10 @@ class HistoryRepositoryTest {
         assertEquals(stored.startedAt, selected.startedAt)
         assertEquals(stored.finishedAt, selected.finishedAt)
         assertEquals(occurrences.map { it.id }, selected.exercises.map { it.sessionExerciseId })
+        assertEquals(listOf(1, 2, 3), selected.exercises.map { it.position })
         assertEquals("Bench note only", selected.exercises.first().note)
+        assertEquals("Imported workout", selected.note)
+        assertEquals("strong:summary", selected.importKey)
         assertNotEquals(newer, selected.id)
     }
 
@@ -107,6 +111,7 @@ class HistoryRepositoryTest {
         val repo = container.repository
         val deleted = container.recordBenchWorkout()
         repo.deleteFinishedSession(deleted)
+        container.recordBenchWorkout()
         val active = repo.startSession(seededId("template", "Pull Day A"))
         val exercise = repo.sessionExercises(active).first().first()
         repo.logSet(exercise.id, SetType.WORKING, 60.0, 8, 2)

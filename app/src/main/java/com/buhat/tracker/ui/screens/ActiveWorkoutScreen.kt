@@ -70,6 +70,7 @@ import com.buhat.tracker.data.local.Exercise
 import com.buhat.tracker.data.local.LoggedSet
 import com.buhat.tracker.data.local.SessionExercise
 import com.buhat.tracker.data.local.WorkoutSession
+import com.buhat.tracker.data.local.WorkoutStatus
 import com.buhat.tracker.data.toRecord
 import com.buhat.tracker.domain.HistorySession
 import com.buhat.tracker.domain.LoggedSetRecord
@@ -106,6 +107,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -115,8 +117,60 @@ private val RIR_CHOICES = listOf(0, 1, 2, 3, 4)
 private val SIDE_LABELS = listOf("Left", "Right")
 
 @Composable
-fun ActiveWorkoutScreen(repository: BuhatRepository, restTimer: RestTimer, onStartWorkout: () -> Unit) {
+fun ActiveWorkoutScreen(
+    repository: BuhatRepository,
+    restTimer: RestTimer,
+    onStartWorkout: () -> Unit,
+    onOpenSummary: (String, Boolean) -> Unit,
+) {
     val session by remember(repository) { repository.activeSession() }.collectAsState(null)
+    val scope = rememberCoroutineScope()
+    var finishPromptOpen by remember { mutableStateOf(false) }
+    var finishError by remember { mutableStateOf<String?>(null) }
+    var finishing by remember { mutableStateOf(false) }
+
+    fun finish(updateTemplate: Boolean, onNoWorkingSets: () -> Unit) {
+        val id = session?.id ?: return
+        if (finishing) return
+        finishing = true
+        finishError = null
+        scope.launch(Dispatchers.Main.immediate) {
+            var cleanupFailed = false
+            try {
+                withContext(NonCancellable) {
+                    repository.finishSession(id, updateTemplate)
+                    check(repository.session(id)?.status == WorkoutStatus.FINISHED) {
+                        "Workout was not saved. Try again."
+                    }
+                    try {
+                        restTimer.cancel()
+                    } catch (_: Exception) {
+                        cleanupFailed = true
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: NoWorkingSetsException) {
+                finishPromptOpen = false
+                onNoWorkingSets()
+                return@launch
+            } catch (e: Exception) {
+                val saved = runCatching {
+                    repository.session(id)?.status == WorkoutStatus.FINISHED
+                }.getOrDefault(false)
+                if (saved) {
+                    cleanupFailed = true
+                } else {
+                    finishError = e.message ?: "Could not finish the workout."
+                    return@launch
+                }
+            } finally {
+                finishing = false
+            }
+            finishPromptOpen = false
+            onOpenSummary(id, cleanupFailed)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -141,13 +195,39 @@ fun ActiveWorkoutScreen(repository: BuhatRepository, restTimer: RestTimer, onSta
                 Text("Go to Workouts")
             }
         } else {
-            ActiveSession(repository, restTimer, current)
+            ActiveSession(
+                repository = repository,
+                restTimer = restTimer,
+                session = current,
+                finishPromptOpen = finishPromptOpen,
+                finishError = finishError,
+                finishing = finishing,
+                onFinishPromptOpen = {
+                    finishError = null
+                    finishPromptOpen = true
+                },
+                onFinishPromptDismiss = {
+                    finishPromptOpen = false
+                    finishError = null
+                },
+                onFinish = { updateTemplate, onNoWorkingSets -> finish(updateTemplate, onNoWorkingSets) },
+            )
         }
     }
 }
 
 @Composable
-private fun ActiveSession(repository: BuhatRepository, restTimer: RestTimer, session: WorkoutSession) {
+private fun ActiveSession(
+    repository: BuhatRepository,
+    restTimer: RestTimer,
+    session: WorkoutSession,
+    finishPromptOpen: Boolean,
+    finishError: String?,
+    finishing: Boolean,
+    onFinishPromptOpen: () -> Unit,
+    onFinishPromptDismiss: () -> Unit,
+    onFinish: (Boolean, () -> Unit) -> Unit,
+) {
     val exercises by remember(session.id) { repository.sessionExercises(session.id) }
         .collectAsState(emptyList())
     val library by remember(repository) { repository.exercises() }.collectAsState(emptyList())
@@ -181,8 +261,6 @@ private fun ActiveSession(repository: BuhatRepository, restTimer: RestTimer, ses
     var editOpen by remember { mutableStateOf(false) }
     var dialogError by remember { mutableStateOf<String?>(null) }
     var structureError by remember { mutableStateOf<String?>(null) }
-    var finishPromptOpen by remember { mutableStateOf(false) }
-    var finishError by remember { mutableStateOf<String?>(null) }
     var alarmAccessAsked by rememberSaveable(session.id) { mutableStateOf(false) }
     var alarmAccessDenied by remember { mutableStateOf(false) }
     var permissionDenied by remember { mutableStateOf(false) }
@@ -341,6 +419,12 @@ private fun ActiveSession(repository: BuhatRepository, restTimer: RestTimer, ses
     var orderOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<LoggedSet?>(null) }
     var discardPrompt by remember { mutableStateOf<DiscardPrompt?>(null) }
+    val noWorkingSetsPrompt: () -> Unit = {
+        discardPrompt = DiscardPrompt(
+            "No working sets yet.",
+            "A workout needs at least one working set. Discard it instead?",
+        )
+    }
     fun displayToKg(text: String): Double? =
         text.trim().replace(',', '.').toDoubleOrNull()?.let { if (unit == WeightUnit.LB) lbToKg(it) else it }
 
@@ -377,29 +461,6 @@ private fun ActiveSession(repository: BuhatRepository, restTimer: RestTimer, ses
                 error = null
             } catch (e: SessionValidationException) {
                 error = e.message
-            }
-        }
-    }
-
-    fun finish(updateTemplate: Boolean) {
-        finishError = null
-        scope.launch {
-            try {
-                withContext(NonCancellable) {
-                    repository.finishSession(session.id, updateTemplate)
-                    restTimer.cancel()
-                }
-                finishPromptOpen = false
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: NoWorkingSetsException) {
-                finishPromptOpen = false
-                discardPrompt = DiscardPrompt(
-                    "No working sets yet.",
-                    "A workout needs at least one working set. Discard it instead?",
-                )
-            } catch (e: Exception) {
-                finishError = e.message ?: "Could not finish the workout."
             }
         }
     }
@@ -462,13 +523,13 @@ private fun ActiveSession(repository: BuhatRepository, restTimer: RestTimer, ses
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(
                     text = { Text("Finish workout") },
+                    enabled = !finishing,
                     onClick = {
                         menuOpen = false
                         if (session.structureDirty) {
-                            finishError = null
-                            finishPromptOpen = true
+                            onFinishPromptOpen()
                         } else {
-                            finish(updateTemplate = false)
+                            onFinish(false, noWorkingSetsPrompt)
                         }
                     },
                 )
@@ -972,10 +1033,7 @@ private fun ActiveSession(repository: BuhatRepository, restTimer: RestTimer, ses
 
     if (finishPromptOpen) {
         AlertDialog(
-            onDismissRequest = {
-                finishPromptOpen = false
-                finishError = null
-            },
+            onDismissRequest = { if (!finishing) onFinishPromptDismiss() },
             title = { Text("Update template?") },
             text = {
                 Column(Modifier.testTag("finish-prompt")) {
@@ -993,7 +1051,8 @@ private fun ActiveSession(repository: BuhatRepository, restTimer: RestTimer, ses
             },
             confirmButton = {
                 TextButton(
-                    onClick = { finish(updateTemplate = true) },
+                    onClick = { onFinish(true, noWorkingSetsPrompt) },
+                    enabled = !finishing,
                     modifier = Modifier.testTag("finish-update-template"),
                 ) {
                     Text("Update template")
@@ -1002,16 +1061,15 @@ private fun ActiveSession(repository: BuhatRepository, restTimer: RestTimer, ses
             dismissButton = {
                 Row {
                     TextButton(
-                        onClick = { finish(updateTemplate = false) },
+                        onClick = { onFinish(false, noWorkingSetsPrompt) },
+                        enabled = !finishing,
                         modifier = Modifier.testTag("finish-this-workout-only"),
                     ) {
                         Text("This workout only")
                     }
                     TextButton(
-                        onClick = {
-                            finishPromptOpen = false
-                            finishError = null
-                        },
+                        onClick = onFinishPromptDismiss,
+                        enabled = !finishing,
                     ) {
                         Text("Cancel")
                     }

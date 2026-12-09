@@ -27,6 +27,7 @@ data class HistoryExercise(
     val note: String? = null,
     val replacesSessionExerciseId: String? = null,
     val sessionExerciseId: String = "",
+    val position: Int = 0,
 )
 
 data class HistorySession(

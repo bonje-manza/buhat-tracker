@@ -1,5 +1,9 @@
 package com.buhat.tracker.ui
 
+import androidx.activity.compose.setContent
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -16,16 +20,38 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.buhat.tracker.BuhatApplication
 import com.buhat.tracker.MainActivity
+import com.buhat.tracker.data.BuhatRepository
+import com.buhat.tracker.data.SettingsStore
+import com.buhat.tracker.data.seededId
+import com.buhat.tracker.data.local.Exercise
 import com.buhat.tracker.data.local.LoggedSet
 import com.buhat.tracker.data.local.SessionExercise
 import com.buhat.tracker.data.local.WorkoutSession
 import com.buhat.tracker.data.local.WorkoutStatus
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
+import com.buhat.tracker.domain.WeightUnit
+import com.buhat.tracker.timer.RestTimer
+import com.buhat.tracker.ui.screens.WorkoutSummaryScreen
+import com.buhat.tracker.ui.theme.BuhatTheme
+import java.io.File
+import java.io.IOException
+import java.util.UUID
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
@@ -47,6 +73,14 @@ class WorkoutSummaryScreenTest {
 
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
     private val container get() = ApplicationProvider.getApplicationContext<BuhatApplication>().container
+    private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val storeFile by lazy { File(compose.activity.cacheDir, "summary-${UUID.randomUUID()}.preferences_pb") }
+    private val preferences by lazy { PreferenceDataStoreFactory.create(scope = storeScope) { storeFile } }
+
+    @After fun closeStore() {
+        storeScope.cancel()
+        storeFile.delete()
+    }
 
     private fun awaitTag(tag: String) {
         compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
@@ -125,25 +159,27 @@ class WorkoutSummaryScreenTest {
         summaryItem("summary-volume-value").assertTextEquals("1940 kg")
         summaryItem("summary-set-set-bench-warmup").assertTextContains("40 kg × 10", substring = true)
         summaryItem("summary-set-set-bench-working").assertTextContains("80 kg × 8", substring = true)
+            .assertTextContains("RIR 2", substring = true)
         summaryItem("summary-set-set-bench-failure").assertTextContains("80 kg × 6", substring = true)
+            .assertTextContains("Failure", substring = true).assertTextContains("RIR 0", substring = true)
         summaryItem("summary-set-set-cable-left").assertTextContains("L1", substring = true)
+            .assertTextContains("RIR 4+", substring = true)
         summaryItem("summary-set-set-cable-right").assertTextContains("R1", substring = true)
+            .assertTextEquals("R1", "Working", "10 kg × 10")
         summaryItem("summary-set-set-pushup").assertTextContains("0 kg × 15", substring = true)
         summaryItem("summary-set-set-bench-later").assertTextContains("60 kg × 10", substring = true)
         summaryItem("summary-set-set-calf-warmup").assertTextContains("20 kg × 5", substring = true)
-        compose.onAllNodes(hasText("RIR", substring = true)).fetchSemanticsNodes().let {
-            assert(it.size == 3) { "Expected RIR 2, RIR 4+, RIR 0 only, found $it" }
+        listOf("Imported workout note", "Bench note only", "Cable note only", "Second bench occurrence",
+            "Skipped today", "No sets logged").forEach { text ->
+            compose.onNodeWithTag("screen-WorkoutSummary").performScrollToNode(hasText(text))
+            compose.onNodeWithText(text).assertExists()
         }
-        compose.onNodeWithText("Bench note only").assertExists()
-        compose.onNodeWithText("Cable note only").assertExists()
-        compose.onNodeWithText("Second bench occurrence").assertExists()
-        compose.onNodeWithText("Skipped today").assertExists()
-        compose.onNodeWithText("No sets logged").assertExists()
 
         compose.onNodeWithTag("back").performClick()
         awaitTag("screen-Progress")
         compose.onNodeWithTag("segmented-History").assertIsSelected()
         compose.onNodeWithTag("workout-history-$id").assertExists()
+        compose.onNodeWithTag("view-summary-$id").assertExists()
     }
 
     @Test fun summarySurvivesActivityRecreation() {
@@ -163,5 +199,96 @@ class WorkoutSummaryScreenTest {
         runBlocking { container.repository.deleteFinishedSession(id) }
         awaitTag("summary-missing")
         compose.onNodeWithTag("summary-name").assertDoesNotExist()
+    }
+
+    @Test fun archivedExerciseOverrideAndGlobalVolumeConvertIndependently() {
+        val id = seedSummaryFixture()
+        runBlocking {
+            container.database.dao().insertExercises(listOf(
+                Exercise("fixture-bench", "Renamed bench", muscleGroup = "Chest", equipment = "Barbell",
+                    isCustom = true, createdAt = 1L, archivedAt = 2L, weightUnitOverride = "LB"),
+            ))
+        }
+        openHistorySummary(id)
+        summaryItem("summary-volume-value").assertTextEquals("1940 kg")
+        summaryItem("summary-set-set-bench-working").assertTextContains("176.4 lb × 8", substring = true)
+        summaryItem("summary-set-set-bench-later").assertTextContains("132.3 lb × 10", substring = true)
+        runBlocking { container.settingsStore.update { it.copy(unit = WeightUnit.LB) } }
+        summaryItem("summary-volume-value").assertTextEquals("4277 lb")
+        assertEquals(80.0, runBlocking { container.database.dao().setById("set-bench-working")!!.weightKg }, 0.0)
+    }
+
+    @Test fun readWaitFailureAndRetryAreDistinctFromMissing() {
+        val id = seedSummaryFixture()
+        val gate = CompletableDeferred<Unit>()
+        var failReads = true
+        val disk = object : DataStore<Preferences> by preferences {
+            override val data = flow {
+                gate.await()
+                if (failReads) throw IOException("read failed")
+                emitAll(preferences.data)
+            }
+        }
+        val repo = BuhatRepository(container.database, SettingsStore(disk), container.profileStore)
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                BuhatTheme {
+                    WorkoutSummaryScreen(repo, id, false, container.restTimer, onBack = {})
+                }
+            }
+        }
+        awaitTag("summary-loading")
+        gate.complete(Unit)
+        awaitTag("summary-error")
+        compose.onNodeWithTag("summary-missing").assertDoesNotExist()
+        failReads = false
+        compose.onNodeWithTag("summary-retry").performClick()
+        awaitTag("summary-name")
+        compose.onNodeWithTag("summary-name").assertTextEquals("Phase 24 Fixture")
+    }
+
+    @Test fun postCommitDiskFailureOpensSavedSummaryAndCleanupCanRetry() {
+        var failWrites = false
+        val disk = object : DataStore<Preferences> by preferences {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                if (failWrites) throw IOException("disk full")
+                return preferences.updateData(transform)
+            }
+        }
+        val store = SettingsStore(disk)
+        val repo = BuhatRepository(container.database, store, container.profileStore)
+        val timer = RestTimer(compose.activity.applicationContext, store)
+        val id = runBlocking {
+            store.update { it.copy(restWorkingSeconds = 0) }
+            val id = repo.startSession(seededId("template", "Push Day A"))
+            repo.logSet(repo.sessionExercises(id).first().first().id, SetType.WORKING, 80.0, 8, 2)
+            id
+        }
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                BuhatTheme {
+                    BuhatApp(repo, container.profileStore, timer, container.backupController, container.diagnosticsController)
+                }
+            }
+        }
+        compose.onNodeWithTag("tab-Active").performClick()
+        awaitTag("active-template")
+        failWrites = true
+        compose.onNodeWithTag("active-menu").performClick()
+        compose.onNodeWithText("Finish workout").performClick()
+        awaitTag("summary-cleanup-error")
+        assertEquals(id, runBlocking { repo.finishedWorkout(id).first()!!.id })
+        assertNull(runBlocking { repo.activeSession().first() })
+        summaryItem("summary-cleanup-retry").performClick()
+        awaitTag("summary-cleanup-error")
+        failWrites = false
+        summaryItem("summary-cleanup-retry").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("summary-cleanup-error")).fetchSemanticsNodes().isEmpty()
+        }
+        assertNull(runBlocking { store.settings.first().restEndsAt })
+        assertEquals(1, runBlocking { repo.history().first().size })
+        compose.onNodeWithTag("back").performClick()
+        awaitTag("screen-Workouts")
     }
 }

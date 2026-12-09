@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,9 +17,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.buhat.tracker.data.BuhatRepository
 import com.buhat.tracker.domain.HistorySession
@@ -32,8 +36,12 @@ import com.buhat.tracker.domain.workoutSummaryTotals
 import com.buhat.tracker.ui.components.BuhatCard
 import com.buhat.tracker.ui.components.BuhatEmptyState
 import com.buhat.tracker.ui.components.BuhatScreen
+import com.buhat.tracker.timer.RestTimer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class SummaryData(
     val workout: HistorySession?,
@@ -46,12 +54,17 @@ fun WorkoutSummaryScreen(
     repository: BuhatRepository,
     sessionId: String,
     cleanupFailed: Boolean,
+    restTimer: RestTimer,
     onBack: () -> Unit,
 ) {
     var attempt by remember { mutableStateOf(0) }
     var failed by remember { mutableStateOf(false) }
+    var cleanupNeeded by rememberSaveable(sessionId) { mutableStateOf(cleanupFailed) }
+    var clearingRest by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     @SuppressLint("ProduceStateDoesNotAssignValue") // Lint cannot see the assignment inside collect.
     val data by produceState<SummaryData?>(null, repository, sessionId, attempt) {
+        value = null
         failed = false
         try {
             combine(
@@ -73,7 +86,7 @@ fun WorkoutSummaryScreen(
     }
     val loaded = data
     val workout = loaded?.workout
-    BuhatScreen(title = workout?.templateNameSnapshot ?: "Workout summary", onBack = onBack) {
+    BuhatScreen(title = "Workout summary", onBack = onBack) {
         when {
             failed -> {
                 BuhatEmptyState("Could not load workout", "Try again or go back.", Modifier.testTag("summary-error"))
@@ -81,7 +94,26 @@ fun WorkoutSummaryScreen(
             }
             loaded == null -> Text("Loading...", modifier = Modifier.padding(top = 16.dp).testTag("summary-loading"))
             workout == null -> BuhatEmptyState("Workout not found", "It may have been deleted.", Modifier.testTag("summary-missing"))
-            else -> SummaryContent(workout, loaded.units, loaded.globalUnit, cleanupFailed)
+            else -> SummaryContent(workout, loaded.units, loaded.globalUnit, cleanupNeeded, clearingRest) {
+                if (!clearingRest) {
+                    clearingRest = true
+                    scope.launch {
+                        try {
+                            withContext(NonCancellable) {
+                                repository.clearRest()
+                                restTimer.cancel()
+                            }
+                            cleanupNeeded = false
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            cleanupNeeded = true
+                        } finally {
+                            clearingRest = false
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -92,6 +124,8 @@ private fun SummaryContent(
     units: Map<String, WeightUnit>,
     globalUnit: WeightUnit,
     cleanupFailed: Boolean,
+    clearingRest: Boolean,
+    onRetryCleanup: () -> Unit,
 ) {
     val totals = remember(workout) { workoutSummaryTotals(workout.exercises) }
     LazyColumn(
@@ -140,8 +174,13 @@ private fun SummaryContent(
                         "Workout saved, but the rest timer could not be cleared.",
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.testTag("summary-cleanup-error"),
+                        modifier = Modifier.testTag("summary-cleanup-error").semantics { liveRegion = LiveRegionMode.Polite },
                     )
+                    TextButton(
+                        onClick = onRetryCleanup,
+                        enabled = !clearingRest,
+                        modifier = Modifier.testTag("summary-cleanup-retry"),
+                    ) { Text(if (clearingRest) "Clearing rest..." else "Retry timer cleanup") }
                 }
             }
         }

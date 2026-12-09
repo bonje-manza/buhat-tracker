@@ -749,6 +749,7 @@ class BuhatRepository(
             HistoryExercise(
                 exerciseId = row.exercise.exerciseId,
                 sessionExerciseId = row.exercise.id,
+                position = row.exercise.position,
                 exerciseNameSnapshot = row.exercise.exerciseNameSnapshot,
                 sets = row.sets.sortedBy { it.completedAt }.map { it.toRecord() },
                 note = row.exercise.note,

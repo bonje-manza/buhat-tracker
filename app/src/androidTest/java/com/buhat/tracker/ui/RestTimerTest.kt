@@ -258,7 +258,9 @@ class RestTimerTest {
         compose.onNodeWithText("Finish workout").performClick()
 
         awaitGone("rest-card")
-        awaitTag("active-empty")
+        awaitTag("screen-WorkoutSummary")
+        compose.onNodeWithTag("back").performClick()
+        awaitTag("screen-Workouts")
         compose.waitUntil(5_000) {
             notifications.activeNotifications.none {
                 it.id == com.buhat.tracker.timer.ONGOING_NOTIFICATION_ID

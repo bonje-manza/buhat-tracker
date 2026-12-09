@@ -88,7 +88,7 @@ class RestPermissionTest {
             ) {
                 BuhatTheme {
                     if (visible.value) {
-                        ActiveWorkoutScreen(repository, app.container.restTimer, onStartWorkout = {})
+                        ActiveWorkoutScreen(repository, app.container.restTimer, onStartWorkout = {}, onOpenSummary = { _, _ -> })
                     }
                 }
             }
