@@ -155,7 +155,7 @@ private fun SummaryContent(
             }
         }
         item {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatTile("Exercises", totals.exerciseCount.toString(), "summary-exercises", Modifier.weight(1f))
                     StatTile("Sets", totals.setCount.toString(), "summary-sets", Modifier.weight(1f))

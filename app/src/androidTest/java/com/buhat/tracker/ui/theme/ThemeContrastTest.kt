@@ -1,6 +1,7 @@
 package com.buhat.tracker.ui.theme
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
@@ -12,6 +13,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.ui.components.SetTypeBadge
+import com.buhat.tracker.ui.screens.StatTile
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -51,6 +53,23 @@ class ThemeContrastTest {
 
     @Test fun failureBadgeIsReadableInDarkTheme() = checkFailureBadge(dark = true)
     @Test fun failureBadgeIsReadableInLightTheme() = checkFailureBadge(dark = false)
+
+    @Test fun statTileValueIsReadableInDarkTheme() = checkStatTile(dark = true)
+    @Test fun statTileValueIsReadableInLightTheme() = checkStatTile(dark = false)
+
+    private fun checkStatTile(dark: Boolean) {
+        var background = Color.Unspecified
+        compose.setContent {
+            BuhatTheme(darkTheme = dark) {
+                background = MaterialTheme.colorScheme.surfaceContainerLow
+                StatTile("Volume", "880 lb", "contrast-stat", Modifier)
+            }
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("880 lb").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val ratio = contrast(layouts.single().layoutInput.style.color, background)
+        assertTrue("Stat tile value contrast $ratio is below 4.5", ratio >= 4.5)
+    }
 
     private fun checkFailureBadge(dark: Boolean) {
         var background = Color.Unspecified

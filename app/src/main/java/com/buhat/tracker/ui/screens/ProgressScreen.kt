@@ -483,7 +483,7 @@ internal fun StrengthTrend(
 internal fun StatTile(label: String, value: String, tag: String, modifier: Modifier, stat: WindowStat? = null) {
     Column(modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(12.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleLarge, modifier = Modifier.testTag("$tag-value"))
+        Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.testTag("$tag-value"))
         if (stat != null) {
             Text(stat.deltaPercent?.let(::signedPercent) ?: "vs prior 4", style = MaterialTheme.typography.bodyMedium,
                 color = changeColor(stat.deltaPercent ?: 0.0), modifier = Modifier.testTag("$tag-delta"))
