@@ -154,6 +154,7 @@ fun WorkoutsScreen(
                     // Keyed by template id, not the menu: one source cannot start a second copy write.
                     if (card.template.id in duplicatingIds) return@TemplateCardItem
                     duplicatingIds = duplicatingIds + card.template.id
+                    error = null
                     scope.launch {
                         try {
                             repository.duplicateTemplate(card.template.id)

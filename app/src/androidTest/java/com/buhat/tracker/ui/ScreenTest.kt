@@ -419,6 +419,7 @@ class ScreenTest {
         awaitMenuItem("Duplicate template")
         compose.onNodeWithText("Duplicate template").assertIsEnabled().performClick()
         awaitTag("template-card-Retry copy (copy)")
+        compose.onNodeWithTag("error-message").assertDoesNotExist()
     }
 
     @Test

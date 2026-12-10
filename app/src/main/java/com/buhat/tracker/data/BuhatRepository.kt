@@ -696,6 +696,7 @@ class BuhatRepository(
     private suspend fun availableTemplateName(dao: BuhatDao, name: String): String =
         if (name.lowercase() in dao.templateNamesExcept("")) uniqueCopyName(dao, name) else name
 
+    // shortcut: a name near MAX_TEXT_LENGTH cannot be copied because the suffix pushes it over, add suffix-aware truncation if long names become common
     private suspend fun uniqueCopyName(dao: BuhatDao, name: String): String {
         val taken = dao.templateNamesExcept("").toSet()
         var candidate = "$name (copy)"
