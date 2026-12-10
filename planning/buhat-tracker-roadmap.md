@@ -1592,11 +1592,11 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [ ] Expose Duplicate template on custom cards in `WorkoutsScreen.kt`, retaining Edit and Delete.
-- [ ] Reuse `duplicateTemplate`; keep unique naming, immediate save, current filter, and existing error presentation. Guard overlapping copy requests from one card.
-- [ ] Extend `ContentRepositoryTest` and the existing Workouts coverage in `ui/ScreenTest.kt` for a custom source with reordered exercises and varied prescriptions.
-- [ ] Check repeated duplication naming, new IDs, source independence, failed-save rollback, and normal premade duplication.
-- [ ] Update the test catalog and run the required suites.
+- [x] Expose Duplicate template on custom cards in `WorkoutsScreen.kt`, retaining Edit and Delete.
+- [x] Reuse `duplicateTemplate`; keep unique naming, immediate save, current filter, and existing error presentation. Guard overlapping copy requests from one card.
+- [x] Extend `ContentRepositoryTest` and the existing Workouts coverage in `ui/ScreenTest.kt` for a custom source with reordered exercises and varied prescriptions.
+- [x] Check repeated duplication naming, new IDs, source independence, failed-save rollback, and normal premade duplication.
+- [x] Update the test catalog and run the required suites.
 
 **Acceptance checks**
 

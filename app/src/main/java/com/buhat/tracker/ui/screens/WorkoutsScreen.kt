@@ -68,6 +68,7 @@ fun WorkoutsScreen(
     var pendingDelete by remember { mutableStateOf<TemplateCard?>(null) }
     var startConflict by remember { mutableStateOf<Pair<String, TemplateCard>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var duplicatingIds by remember { mutableStateOf(emptySet<String>()) }
     val scope = rememberCoroutineScope()
 
     val filtered = when (filter) {
@@ -135,6 +136,7 @@ fun WorkoutsScreen(
         filtered.forEach { card ->
             TemplateCardItem(
                 card = card,
+                duplicating = card.template.id in duplicatingIds,
                 onEdit = { onEditTemplate(card.template.id) },
                 onStart = {
                     scope.launch {
@@ -149,11 +151,16 @@ fun WorkoutsScreen(
                     }
                 },
                 onDuplicate = {
+                    // Keyed by template id, not the menu: one source cannot start a second copy write.
+                    if (card.template.id in duplicatingIds) return@TemplateCardItem
+                    duplicatingIds = duplicatingIds + card.template.id
                     scope.launch {
                         try {
                             repository.duplicateTemplate(card.template.id)
                         } catch (e: Exception) {
                             error = e.message
+                        } finally {
+                            duplicatingIds = duplicatingIds - card.template.id
                         }
                     }
                 },
@@ -240,6 +247,7 @@ fun WorkoutsScreen(
 @Composable
 private fun TemplateCardItem(
     card: TemplateCard,
+    duplicating: Boolean,
     onEdit: () -> Unit,
     onStart: () -> Unit,
     onDuplicate: () -> Unit,
@@ -267,6 +275,7 @@ private fun TemplateCardItem(
                     if (card.template.isPremade) {
                         DropdownMenuItem(
                             text = { Text("Duplicate template") },
+                            enabled = !duplicating,
                             onClick = {
                                 menuOpen = false
                                 onDuplicate()
@@ -278,6 +287,14 @@ private fun TemplateCardItem(
                             onClick = {
                                 menuOpen = false
                                 onEdit()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Duplicate template") },
+                            enabled = !duplicating,
+                            onClick = {
+                                menuOpen = false
+                                onDuplicate()
                             },
                         )
                         DropdownMenuItem(

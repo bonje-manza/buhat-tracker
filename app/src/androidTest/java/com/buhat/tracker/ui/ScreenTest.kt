@@ -14,6 +14,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -25,6 +28,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.buhat.tracker.BuhatApplication
@@ -32,7 +37,9 @@ import com.buhat.tracker.MainActivity
 import com.buhat.tracker.data.seededId
 import com.buhat.tracker.domain.TemplateExerciseDraft
 import com.buhat.tracker.ui.theme.BuhatTheme
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -42,6 +49,8 @@ import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.junit.runners.model.Statement
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class ScreenTest {
@@ -269,6 +278,147 @@ class ScreenTest {
         compose.onNodeWithTag("template-card-Push Day A (copy)").assertExists()
         compose.onNodeWithTag("segmented-My templates").performClick()
         compose.onNodeWithTag("template-card-Push Day A (copy)").assertExists()
+    }
+
+    @Test
+    fun customTemplateDuplicatesFromBothFiltersAndCopiesRemainIndependent() {
+        openWorkouts()
+        compose.onNodeWithTag("new-template").performClick()
+        type("template-name", "Custom push")
+        addExercise("Bench", "Bench Press")
+        type("sets-Bench Press", "4")
+        type("repmin-Bench Press", "5")
+        type("repmax-Bench Press", "8")
+        type("rir-Bench Press", "2")
+        addExercise("Cable Fly", "Cable Fly")
+        awaitTag("draft-Cable Fly")
+        type("sets-Cable Fly", "2")
+        type("repmin-Cable Fly", "12")
+        type("repmax-Cable Fly", "15")
+        compose.onNodeWithTag("up-Cable Fly").performScrollTo().performClick()
+        compose.onNodeWithTag("save-template").performScrollTo().performClick()
+        awaitTag("template-card-Custom push")
+
+        val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+        for ((filter, copyName) in listOf("All" to "Custom push (copy)", "My templates" to "Custom push (copy 2)")) {
+            compose.onNodeWithTag("segmented-$filter").performScrollTo().performClick()
+            compose.onNodeWithTag("template-menu-Custom push").performScrollTo().performClick()
+            awaitMenuItem("Edit template")
+            compose.onNodeWithText("Delete template").assertExists()
+            // This fails on the old custom menu, which has no Duplicate action.
+            compose.onNodeWithText("Duplicate template").assertExists().performClick()
+            awaitTag("template-card-$copyName")
+            compose.onNodeWithTag("screen-Workouts").assertIsDisplayed()
+            compose.onNodeWithTag("segmented-$filter").assertIsSelected()
+            compose.onNodeWithTag("template-card-$copyName").performScrollTo().assertIsDisplayed()
+            runBlocking {
+                val copy = repo.templateCards().first().single { it.template.name == copyName }
+                assertFalse(copy.template.isPremade)
+                assertEquals(listOf("Cable Fly", "Bench Press"), copy.exercises.map { it.exerciseName })
+                assertEquals(listOf(2, 4), copy.exercises.map { it.workingSets })
+                assertEquals(listOf(12, 5), copy.exercises.map { it.repMin })
+                assertEquals(listOf(15, 8), copy.exercises.map { it.repMax })
+                assertEquals(listOf(null, 2), copy.exercises.map { it.targetRir })
+            }
+        }
+
+        compose.onNodeWithTag("template-menu-Custom push (copy)").performScrollTo().performClick()
+        clickMenuItem("Edit template")
+        awaitTag("draft-Cable Fly")
+        type("template-name", "Edited copy")
+        type("sets-Cable Fly", "5")
+        compose.onNodeWithTag("save-template").performScrollTo().performClick()
+        awaitTag("template-card-Edited copy")
+        compose.onNodeWithTag("template-menu-Edited copy").performScrollTo().performClick()
+        clickMenuItem("Delete template")
+        compose.onNodeWithTag("confirm-delete-template").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("template-card-Edited copy")).fetchSemanticsNodes().isEmpty()
+        }
+        runBlocking {
+            val cards = repo.templateCards().first().filter { !it.template.isPremade }
+            assertEquals(listOf("Custom push", "Custom push (copy 2)"), cards.map { it.template.name })
+            assertEquals(listOf(2, 4), cards.first().exercises.map { it.workingSets })
+        }
+    }
+
+    @Test
+    fun customTemplateDuplicateRejectsOverlappingClicks() {
+        val container = ApplicationProvider.getApplicationContext<BuhatApplication>().container
+        runBlocking {
+            container.repository.saveTemplate(null, "Slow copy", listOf(
+                TemplateExerciseDraft(seededId("exercise", "Bench Press"), workingSets = 3, repMin = 6, repMax = 10),
+            ))
+        }
+        openWorkouts()
+        compose.onNodeWithTag("segmented-My templates").performClick()
+        compose.onNodeWithTag("template-menu-Slow copy").performClick()
+        awaitMenuItem("Edit template")
+        val duplicate = compose.onNodeWithText("Duplicate template").fetchSemanticsNode()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blocker = Thread {
+            runBlocking {
+                container.database.withTransaction {
+                    container.database.dao().deleteSetById("transaction-blocker")
+                    entered.countDown()
+                    release.await(20, TimeUnit.SECONDS)
+                }
+            }
+        }.apply { start() }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            compose.runOnIdle {
+                duplicate.config[SemanticsActions.OnClick].action!!.invoke()
+                duplicate.config[SemanticsActions.OnClick].action!!.invoke()
+            }
+            compose.onNodeWithTag("segmented-All").performScrollTo().performClick()
+            compose.onNodeWithTag("template-menu-Slow copy").performScrollTo().performClick()
+            awaitMenuItem("Duplicate template")
+            compose.onNodeWithText("Duplicate template").assertIsNotEnabled()
+        } finally {
+            release.countDown()
+            blocker.join(5_000)
+        }
+        awaitTag("template-card-Slow copy (copy)")
+        compose.onNodeWithText("Duplicate template").assertIsEnabled()
+        runBlocking {
+            assertEquals(listOf("Slow copy", "Slow copy (copy)"),
+                container.database.dao().allTemplates().filter { !it.isPremade }.map { it.name })
+        }
+    }
+
+    @Test
+    fun customTemplateDuplicateFailureShowsErrorAndCanRetry() {
+        val container = ApplicationProvider.getApplicationContext<BuhatApplication>().container
+        runBlocking {
+            container.repository.saveTemplate(null, "Retry copy", listOf(
+                TemplateExerciseDraft(seededId("exercise", "Bench Press"), workingSets = 4, repMin = 5, repMax = 8),
+                TemplateExerciseDraft(seededId("exercise", "Cable Fly"), workingSets = 2, repMin = 12, repMax = 15),
+            ))
+        }
+        val before = runBlocking { container.database.dao().allTemplateExercises() }
+        container.database.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_copy BEFORE INSERT ON TemplateExercise WHEN NEW.position = 2 " +
+                "BEGIN SELECT RAISE(ABORT, 'copy write failed'); END",
+        )
+        openWorkouts()
+        compose.onNodeWithTag("segmented-My templates").performClick()
+        compose.onNodeWithTag("template-menu-Retry copy").performClick()
+        awaitMenuItem("Edit template")
+        compose.onNodeWithText("Duplicate template").assertExists().performClick()
+        awaitTag("error-message")
+        compose.onNodeWithTag("error-message").performScrollTo().assertTextContains("copy write failed", substring = true)
+        compose.onNodeWithTag("segmented-My templates").assertIsSelected()
+        runBlocking {
+            assertEquals(7, container.database.dao().templateCount())
+            assertEquals(before, container.database.dao().allTemplateExercises())
+        }
+        container.database.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_copy")
+        compose.onNodeWithTag("template-menu-Retry copy").performScrollTo().performClick()
+        awaitMenuItem("Duplicate template")
+        compose.onNodeWithText("Duplicate template").assertIsEnabled().performClick()
+        awaitTag("template-card-Retry copy (copy)")
     }
 
     @Test

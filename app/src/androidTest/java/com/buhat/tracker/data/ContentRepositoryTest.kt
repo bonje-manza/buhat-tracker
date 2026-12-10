@@ -8,6 +8,7 @@ import com.buhat.tracker.data.local.BuhatDatabase
 import com.buhat.tracker.data.local.WorkoutSession
 import com.buhat.tracker.data.local.WorkoutStatus
 import com.buhat.tracker.domain.ContentValidationException
+import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.domain.TemplateExerciseDraft
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -130,6 +132,86 @@ class ContentRepositoryTest {
         val rows = repo.loadTemplateDraft(copyId)!!.exercises
         assertEquals(listOf("Bench Press", "Incline Dumbbell Press", "Cable Fly"), rows.map { it.exerciseName })
         assertEquals(listOf(3, 3, 3), rows.map { it.workingSets })
+    }
+
+    @Test
+    fun duplicateCustomTemplatePreservesPrescriptionsAndSnapshots() = runTest {
+        val bench = premadeExercise("Bench Press")
+        val fly = premadeExercise("Cable Fly")
+        repo.saveExercisePreferences(bench.id, "LB", 180, "Keep elbows tucked", true)
+        val sourceId = repo.saveTemplate(null, "Custom push", listOf(draft(bench.id), draft(fly.id)))
+        repo.saveTemplate(sourceId, "Custom push", listOf(
+            draft(fly.id, sets = 2, repMin = 12, repMax = 15),
+            draft(bench.id, sets = 4, repMin = 5, repMax = 8, rir = 2),
+        ))
+        val finished = repo.startSession(sourceId)
+        repo.logSet(repo.sessionExercises(finished).first().first().id, SetType.WORKING, 20.0, 12, 2)
+        repo.finishSession(finished)
+        val active = repo.startSession(sourceId)
+        repo.logSet(repo.sessionExercises(active).first().first().id, SetType.WORKING, 22.5, 10, 1)
+        val dao = db.dao()
+        val source = repo.template(sourceId)
+        val sourceRows = dao.templateExercisesFor(sourceId)
+        val sessions = dao.allSessions()
+        val snapshots = dao.allSessionExercises()
+        val sets = dao.allSets()
+        val exercises = dao.allExercises()
+
+        val first = repo.duplicateTemplate(sourceId)
+        val second = repo.duplicateTemplate(sourceId)
+        assertEquals(3, setOf(sourceId, first, second).size)
+        assertEquals("Custom push (copy)", repo.template(first)!!.name)
+        assertEquals("Custom push (copy 2)", repo.template(second)!!.name)
+        val rowIds = sourceRows.map { it.id }.toMutableSet()
+        for (copyId in listOf(first, second)) {
+            assertFalse(repo.template(copyId)!!.isPremade)
+            val rows = dao.templateExercisesFor(copyId)
+            assertEquals(listOf(fly.id, bench.id), rows.map { it.exerciseId })
+            assertEquals(listOf(1, 2), rows.map { it.position })
+            assertEquals(listOf(2, 4), rows.map { it.workingSets })
+            assertEquals(listOf(12, 5), rows.map { it.repMin })
+            assertEquals(listOf(15, 8), rows.map { it.repMax })
+            assertEquals(listOf(null, 2), rows.map { it.targetRir })
+            assertTrue(rows.all { it.templateId == copyId })
+            for (row in rows) assertTrue("Copy rows need distinct IDs", rowIds.add(row.id))
+        }
+        val secondRows = dao.templateExercisesFor(second)
+        repo.saveTemplate(first, "Edited copy", listOf(draft(bench.id, sets = 1)))
+        assertEquals("Edited copy", repo.template(first)!!.name)
+        repo.deleteTemplate(first)
+
+        assertNull(repo.template(first))
+        assertEquals(source, repo.template(sourceId))
+        assertEquals(sourceRows, dao.templateExercisesFor(sourceId))
+        assertEquals(secondRows, dao.templateExercisesFor(second))
+        assertEquals(sessions, dao.allSessions())
+        assertEquals(snapshots, dao.allSessionExercises())
+        assertEquals(sets, dao.allSets())
+        assertEquals(exercises, dao.allExercises())
+    }
+
+    @Test
+    fun failedCustomTemplateCopyRollsBack() = runTest {
+        val sourceId = repo.saveTemplate(null, "Retry copy", listOf(
+            draft(premadeExercise("Bench Press").id, sets = 4, repMin = 5, repMax = 8, rir = 2),
+            draft(premadeExercise("Cable Fly").id, sets = 2, repMin = 12, repMax = 15),
+        ))
+        val templates = db.dao().allTemplates()
+        val rows = db.dao().allTemplateExercises()
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_copy BEFORE INSERT ON TemplateExercise WHEN NEW.position = 2 " +
+                "BEGIN SELECT RAISE(ABORT, 'copy write failed'); END",
+        )
+        val error = runCatching { repo.duplicateTemplate(sourceId) }.exceptionOrNull()
+
+        assertNotNull(error)
+        assertTrue(error!!.message.orEmpty().contains("copy write failed"))
+        assertEquals(templates, db.dao().allTemplates())
+        assertEquals(rows, db.dao().allTemplateExercises())
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_copy")
+        val copy = repo.duplicateTemplate(sourceId)
+        assertEquals("Retry copy (copy)", repo.template(copy)!!.name)
+        assertEquals(2, db.dao().templateExercisesFor(copy).size)
     }
 
     @Test
