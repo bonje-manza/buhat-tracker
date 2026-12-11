@@ -279,6 +279,25 @@ class BackupRepositoryTest {
     }
 
     @Test
+    fun nativeOccurrenceNotesRoundTripWithoutAffectingOtherWorkoutsOrCues() = runTest {
+        val session = repo.startSession(seededId("template", "Push Day A"))
+        val (bench, incline) = repo.sessionExercises(session).first()
+        repo.saveExercisePreferences(bench.exerciseId, null, null, "Keep elbows tucked", false)
+        repo.saveSessionExerciseNote(bench.id, "Grip slipped")
+        repo.saveSessionExerciseNote(incline.id, "Lowered the bench")
+        repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
+        repo.finishSession(session)
+        val exported = repo.exportBackup()
+        repo.deleteFinishedSession(session)
+        repo.importBackup(exported)
+        val restored = BuhatRepository(db, settingsStore, profileStore)
+        val rows = restored.finishedWorkout(session).first()!!.exercises
+        assertEquals(listOf("Grip slipped", "Lowered the bench", null), rows.map { it.note })
+        assertEquals("Keep elbows tucked", restored.exercise(bench.exerciseId)!!.note)
+        assertTrue(restored.history().first().single { it.id != session }.exercises.all { it.note == null })
+    }
+
+    @Test
     fun newFieldsSurviveDatabaseExportAndImport() = runTest {
         val dao = db.dao()
         val set = dao.allSets().first()
@@ -310,6 +329,8 @@ class BackupRepositoryTest {
         assertEquals("Keep elbows tucked", dao.allExercises().first { it.id == exercise.id }.note)
         assertTrue(dao.allExercises().first { it.id == exercise.id }.isUnilateral)
         val restoredSession = dao.allSessions().single()
+        assertTrue(runCatching { repo.saveSessionExerciseNote(sessionExercise.id, "Changed") }
+            .exceptionOrNull() is SessionValidationException)
         assertEquals("Felt strong", restoredSession.note)
         assertEquals("strong:fixture", restoredSession.importKey)
         assertFalse(restoredSession.structureDirty)

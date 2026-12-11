@@ -181,6 +181,9 @@ interface BuhatDao {
     @Query("SELECT * FROM SessionExercise WHERE id = :id")
     suspend fun sessionExerciseById(id: String): SessionExercise?
 
+    @Query("UPDATE SessionExercise SET note = :note WHERE id = :id")
+    suspend fun updateSessionExerciseNote(id: String, note: String?)
+
     @Update
     suspend fun updateSessionExercise(exercise: SessionExercise)
 

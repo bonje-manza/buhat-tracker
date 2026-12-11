@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -62,10 +63,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.buhat.tracker.data.BuhatRepository
 import com.buhat.tracker.data.NoWorkingSetsException
 import com.buhat.tracker.data.SessionValidationException
 import com.buhat.tracker.data.Settings
+import com.buhat.tracker.data.WorkoutNoteRemovalRequired
 import com.buhat.tracker.data.local.Exercise
 import com.buhat.tracker.data.local.LoggedSet
 import com.buhat.tracker.data.local.SessionExercise
@@ -74,6 +79,7 @@ import com.buhat.tracker.data.local.WorkoutStatus
 import com.buhat.tracker.data.toRecord
 import com.buhat.tracker.domain.HistorySession
 import com.buhat.tracker.domain.LoggedSetRecord
+import com.buhat.tracker.domain.MAX_NOTE_LENGTH
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.domain.WeightUnit
@@ -124,6 +130,7 @@ fun ActiveWorkoutScreen(
     onOpenSummary: (String, Boolean) -> Unit,
 ) {
     val session by remember(repository) { repository.activeSession() }.collectAsState(null)
+    val notes: WorkoutNotes = viewModel(key = "workout-notes-${session?.id}")
     val scope = rememberCoroutineScope()
     var finishPromptOpen by remember { mutableStateOf(false) }
     var finishError by remember { mutableStateOf<String?>(null) }
@@ -199,6 +206,7 @@ fun ActiveWorkoutScreen(
                 repository = repository,
                 restTimer = restTimer,
                 session = current,
+                notes = notes,
                 finishPromptOpen = finishPromptOpen,
                 finishError = finishError,
                 finishing = finishing,
@@ -221,6 +229,7 @@ private fun ActiveSession(
     repository: BuhatRepository,
     restTimer: RestTimer,
     session: WorkoutSession,
+    notes: WorkoutNotes,
     finishPromptOpen: Boolean,
     finishError: String?,
     finishing: Boolean,
@@ -261,6 +270,7 @@ private fun ActiveSession(
     var editOpen by remember { mutableStateOf(false) }
     var dialogError by remember { mutableStateOf<String?>(null) }
     var structureError by remember { mutableStateOf<String?>(null) }
+    var noteRemoval by remember(session.id) { mutableStateOf<NoteRemovalPrompt?>(null) }
     var alarmAccessAsked by rememberSaveable(session.id) { mutableStateOf(false) }
     var alarmAccessDenied by remember { mutableStateOf(false) }
     var permissionDenied by remember { mutableStateOf(false) }
@@ -465,16 +475,29 @@ private fun ActiveSession(
         }
     }
 
-    fun removeSelectedExercise() {
-        val row = selected ?: return
+    fun replaceOrRemove(row: SessionExercise, replacement: Exercise?, confirmedNote: String? = null) {
         structureError = null
         scope.launch {
             try {
-                withContext(NonCancellable) { repository.removeSessionExercise(row.id) }
+                val newId = withContext(NonCancellable) {
+                    if (replacement == null) {
+                        repository.removeSessionExercise(
+                            row.id, confirmedNote, expectedExerciseId = row.exerciseId,
+                        )
+                        null
+                    } else {
+                        repository.replaceSessionExercise(
+                            row.id, replacement.id, confirmedNote, expectedExerciseId = row.exerciseId,
+                        )
+                    }
+                }
+                withContext(Dispatchers.Main.immediate) { if (newId != null) selectedId = newId }
+            } catch (e: WorkoutNoteRemovalRequired) {
+                withContext(Dispatchers.Main.immediate) { noteRemoval = NoteRemovalPrompt(row, replacement, e.note) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                structureError = e.message ?: "Could not remove the exercise."
+                withContext(Dispatchers.Main.immediate) { structureError = e.message ?: "Could not change the exercise." }
             }
         }
     }
@@ -523,7 +546,7 @@ private fun ActiveSession(
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(
                     text = { Text("Finish workout") },
-                    enabled = !finishing,
+                    enabled = !finishing && notes.saving.isEmpty(),
                     onClick = {
                         menuOpen = false
                         if (session.structureDirty) {
@@ -607,20 +630,7 @@ private fun ActiveSession(
                 pickerOpen = false
                 pickerQuery = ""
                 if (pickerReplacing) {
-                    if (row != null) {
-                        structureError = null
-                        scope.launch {
-                            try {
-                                selectedId = withContext(NonCancellable) {
-                                    repository.replaceSessionExercise(row.id, picked.id)
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                structureError = e.message ?: "Could not replace the exercise."
-                            }
-                        }
-                    }
+                    if (row != null) replaceOrRemove(row, picked)
                 } else {
                     dialogError = null
                     pendingAdd = picked
@@ -662,6 +672,33 @@ private fun ActiveSession(
                     }
                 }
             },
+        )
+    }
+
+    noteRemoval?.let { prompt ->
+        val replacement = prompt.replacement
+        AlertDialog(
+            onDismissRequest = { noteRemoval = null },
+            title = {
+                Text(if (replacement == null) "Remove exercise and workout note?" else "Replace exercise and remove workout note?")
+            },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(if (replacement == null) "Remove ${prompt.row.exerciseNameSnapshot} and its note:"
+                         else "Replace ${prompt.row.exerciseNameSnapshot} with ${replacement.name} and remove this note:")
+                    Text(prompt.note)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        noteRemoval = null
+                        replaceOrRemove(prompt.row, replacement, prompt.note)
+                    },
+                    modifier = Modifier.testTag("confirm-note-removal"),
+                ) { Text(if (replacement == null) "Remove" else "Replace") }
+            },
+            dismissButton = { TextButton(onClick = { noteRemoval = null }) { Text("Cancel") } },
         )
     }
 
@@ -769,11 +806,36 @@ private fun ActiveSession(
             }
             exerciseRow?.note?.takeIf { it.isNotBlank() }?.let { note ->
                 Spacer(Modifier.height(8.dp))
+                Text("Persistent exercise cue", style = MaterialTheme.typography.labelMedium)
                 Text(
                     text = note,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("exercise-note"),
                 )
+            }
+            Text("This workout's note", style = MaterialTheme.typography.labelMedium)
+            exercise.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            key(exercise.id, exercise.exerciseId) {
+                var noteOpen by rememberSaveable { mutableStateOf(false) }
+                TextButton(
+                    onClick = {
+                        notes.completed.remove(exercise.id)
+                        notes.errors.remove(exercise.id)
+                        noteOpen = true
+                    },
+                    enabled = !finishing && !notes.saving.containsKey(exercise.id),
+                    modifier = Modifier.testTag("edit-workout-note"),
+                ) { Text(if (exercise.note.isNullOrBlank()) "Add note" else "Edit note") }
+                if (noteOpen) {
+                    WorkoutNoteDialog(
+                        exercise = exercise,
+                        saving = notes.saving.containsKey(exercise.id),
+                        error = notes.errors[exercise.id],
+                        completed = notes.completed[exercise.id],
+                        onDismiss = { noteOpen = false },
+                        onSave = { draft -> notes.save(repository, exercise, draft) },
+                    )
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
@@ -946,7 +1008,7 @@ private fun ActiveSession(
                 Text("Replace")
             }
             TextButton(
-                onClick = ::removeSelectedExercise,
+                onClick = { replaceOrRemove(selected, null) },
                 enabled = sets.isEmpty(),
                 modifier = Modifier.testTag("remove-session-exercise"),
             ) {
@@ -1052,7 +1114,7 @@ private fun ActiveSession(
             confirmButton = {
                 TextButton(
                     onClick = { onFinish(true, noWorkingSetsPrompt) },
-                    enabled = !finishing,
+                    enabled = !finishing && notes.saving.isEmpty(),
                     modifier = Modifier.testTag("finish-update-template"),
                 ) {
                     Text("Update template")
@@ -1062,7 +1124,7 @@ private fun ActiveSession(
                 Row {
                     TextButton(
                         onClick = { onFinish(false, noWorkingSetsPrompt) },
-                        enabled = !finishing,
+                        enabled = !finishing && notes.saving.isEmpty(),
                         modifier = Modifier.testTag("finish-this-workout-only"),
                     ) {
                         Text("This workout only")
@@ -1107,6 +1169,81 @@ private fun ActiveSession(
 }
 
 private data class DiscardPrompt(val title: String, val body: String)
+
+private data class NoteRemovalPrompt(val row: SessionExercise, val replacement: Exercise?, val note: String)
+
+/** Owns note saves so their progress and results survive Activity recreation. */
+internal class WorkoutNotes : ViewModel() {
+    val saving = mutableStateMapOf<String, String>()
+    val errors = mutableStateMapOf<String, String>()
+    val completed = mutableStateMapOf<String, String>()
+
+    fun save(repository: BuhatRepository, exercise: SessionExercise, draft: String) {
+        if (saving.containsKey(exercise.id)) return
+        saving[exercise.id] = draft
+        errors.remove(exercise.id)
+        completed.remove(exercise.id)
+        viewModelScope.launch(Dispatchers.Main.immediate) {
+            try {
+                repository.saveSessionExerciseNote(
+                    exercise.id, draft, expectedExerciseId = exercise.exerciseId,
+                )
+                completed[exercise.id] = draft
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                errors[exercise.id] = "Could not save the workout note. Try again."
+            } finally {
+                saving.remove(exercise.id)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkoutNoteDialog(
+    exercise: SessionExercise,
+    saving: Boolean,
+    error: String?,
+    completed: String?,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var draft by rememberSaveable { mutableStateOf(exercise.note.orEmpty()) }
+    val tooLong = draft.length > MAX_NOTE_LENGTH
+    // A save that finished during recreation closes the restored editor.
+    LaunchedEffect(completed) {
+        if (completed != null && completed == draft) onDismiss()
+    }
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(exercise.exerciseNameSnapshot) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    label = { Text("This workout's note") },
+                    minLines = 3,
+                    maxLines = 5,
+                    enabled = !saving,
+                    isError = tooLong,
+                    supportingText = { Text("${draft.length}/$MAX_NOTE_LENGTH") },
+                    modifier = Modifier.fillMaxWidth().testTag("workout-note-input"),
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("workout-note-error")) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !saving && !tooLong,
+                onClick = { onSave(draft) },
+                modifier = Modifier.testTag("save-workout-note"),
+            ) { Text(if (saving) "Saving..." else "Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") } },
+    )
+}
 
 @Composable
 private fun LastSessionCard(

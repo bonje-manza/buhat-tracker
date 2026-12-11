@@ -61,6 +61,8 @@ class ActiveSessionException(val sessionId: String) : Exception("A workout is al
 
 class SessionValidationException(message: String) : Exception(message)
 
+class WorkoutNoteRemovalRequired(val note: String) : Exception("Confirm removal of the workout note.")
+
 class NoWorkingSetsException : Exception("Log at least one working set before finishing.")
 
 private const val ACTIVE_WORKOUT_BLOCK = "Finish or discard the workout first."
@@ -393,6 +395,24 @@ class BuhatRepository(
         }
     }
 
+    suspend fun saveSessionExerciseNote(
+        sessionExerciseId: String,
+        note: String,
+        expectedExerciseId: String? = null,
+    ) = sessionWriteMutex.withLock {
+        database.withTransaction {
+            val dao = database.dao()
+            val row = requireActiveSessionExercise(dao, sessionExerciseId)
+            if (expectedExerciseId != null && row.exerciseId != expectedExerciseId) {
+                throw SessionValidationException("That exercise changed. Try again.")
+            }
+            if (note.length > MAX_NOTE_LENGTH) {
+                throw SessionValidationException("Note must be $MAX_NOTE_LENGTH characters or fewer.")
+            }
+            dao.updateSessionExerciseNote(sessionExerciseId, note.takeUnless { it.isBlank() })
+        }
+    }
+
     suspend fun editSessionExercise(
         sessionExerciseId: String,
         workingSets: Int,
@@ -412,11 +432,19 @@ class BuhatRepository(
         }
     }
 
-    suspend fun replaceSessionExercise(sessionExerciseId: String, exerciseId: String): String =
+    suspend fun replaceSessionExercise(
+        sessionExerciseId: String,
+        exerciseId: String,
+        confirmedNote: String? = null,
+        expectedExerciseId: String? = null,
+    ): String =
         sessionWriteMutex.withLock {
             database.withTransaction {
                 val dao = database.dao()
                 val row = requireActiveSessionExercise(dao, sessionExerciseId)
+                if (expectedExerciseId != null && row.exerciseId != expectedExerciseId) {
+                    throw SessionValidationException("That exercise changed. Try again.")
+                }
                 val rows = dao.sessionExercisesFor(row.sessionId)
                 if (rows.any { it.id != row.id && it.exerciseId == exerciseId }) {
                     throw SessionValidationException("That exercise is already in the workout.")
@@ -424,8 +452,9 @@ class BuhatRepository(
                 val exercise = dao.exerciseById(exerciseId)
                     ?: throw SessionValidationException("Exercise not found.")
                 if (dao.selectSetsFor(row.id).isEmpty()) {
+                    requireNoteRemovalConfirmation(row, confirmedNote)
                     dao.updateSessionExercise(
-                        row.copy(exerciseId = exerciseId, exerciseNameSnapshot = exercise.name),
+                        row.copy(exerciseId = exerciseId, exerciseNameSnapshot = exercise.name, note = null),
                     )
                     dao.markSessionStructureDirty(row.sessionId)
                     return@withTransaction row.id
@@ -453,13 +482,26 @@ class BuhatRepository(
             }
         }
 
-    suspend fun removeSessionExercise(sessionExerciseId: String) = sessionWriteMutex.withLock {
+    private fun requireNoteRemovalConfirmation(row: SessionExercise, confirmedNote: String?) {
+        val note = row.note
+        if (!note.isNullOrBlank() && note != confirmedNote) throw WorkoutNoteRemovalRequired(note)
+    }
+
+    suspend fun removeSessionExercise(
+        sessionExerciseId: String,
+        confirmedNote: String? = null,
+        expectedExerciseId: String? = null,
+    ) = sessionWriteMutex.withLock {
         database.withTransaction {
             val dao = database.dao()
             val row = requireActiveSessionExercise(dao, sessionExerciseId)
+            if (expectedExerciseId != null && row.exerciseId != expectedExerciseId) {
+                throw SessionValidationException("That exercise changed. Try again.")
+            }
             if (dao.selectSetsFor(row.id).isNotEmpty()) {
                 throw SessionValidationException("An exercise with logged sets cannot be removed.")
             }
+            requireNoteRemovalConfirmation(row, confirmedNote)
             dao.clearReplacementLinks(row.id)
             dao.deleteSessionExerciseById(row.id)
             val remaining = dao.sessionExercisesFor(row.sessionId)

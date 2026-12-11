@@ -512,9 +512,92 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun workoutNoteValidatesBeforeChangingOnlyItsOccurrence() = runTest {
+        val session = repo.startSession(premadeTemplateId("Push Day A"))
+        val (bench, incline) = repo.sessionExercises(session).first()
+        repo.saveExercisePreferences(bench.exerciseId, null, null, "Keep elbows tucked", false)
+        repo.saveSessionExerciseNote(incline.id, "Lowered the bench")
+        val atLimit = "n".repeat(2000)
+        repo.saveSessionExerciseNote(bench.id, atLimit)
+        assertEquals(atLimit, firstExerciseOf(session).note)
+        assertTrue(runCatching { repo.saveSessionExerciseNote(bench.id, atLimit + "n") }
+            .exceptionOrNull() is SessionValidationException)
+        assertEquals(atLimit, firstExerciseOf(session).note)
+        repo.saveSessionExerciseNote(bench.id, " \n\t")
+        assertNull(firstExerciseOf(session).note)
+        assertEquals("Lowered the bench", db.dao().sessionExerciseById(incline.id)!!.note)
+        assertEquals("Keep elbows tucked", repo.exercise(bench.exerciseId)!!.note)
+        assertFalse(repo.session(session)!!.structureDirty)
+        repo.editSessionExercise(incline.id, 3, 6, 10, 2)
+        repo.reorderSessionExercises(session, repo.sessionExercises(session).first().map { it.id }.reversed())
+        assertEquals("Lowered the bench", db.dao().sessionExerciseById(incline.id)!!.note)
+    }
+
+    @Test
+    fun finishSerializesWithNoteSaveAndRejectsLateChanges() = runTest {
+        val template = premadeTemplateId("Push Day A")
+        val session = repo.startSession(template)
+        val bench = firstExerciseOf(session)
+        repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
+        val save = launch { repo.saveSessionExerciseNote(bench.id, "Last rep paused") }
+        yield()
+        repo.finishSession(session)
+        save.join()
+        assertTrue(runCatching { repo.saveSessionExerciseNote(bench.id, "Too late") }
+            .exceptionOrNull() is SessionValidationException)
+        assertEquals("Last rep paused", repo.finishedWorkout(session).first()!!.exercises.first().note)
+        assertNull(firstExerciseOf(repo.startSession(template)).note)
+    }
+
+    @Test
+    fun noteSaveRejectsARowWhoseExerciseChanged() = runTest {
+        val session = repo.startSession(premadeTemplateId("Push Day A"))
+        val bench = firstExerciseOf(session)
+        repo.replaceSessionExercise(bench.id, seededId("exercise", "Seated Cable Row"))
+
+        val error = runCatching {
+            repo.saveSessionExerciseNote(bench.id, "Grip slipped", expectedExerciseId = bench.exerciseId)
+        }.exceptionOrNull()
+        assertTrue(error is SessionValidationException)
+        assertNull(firstExerciseOf(session).note)
+    }
+
+    @Test
+    fun staleNoteConfirmationCannotApplyToAReplacedRow() = runTest {
+        val session = repo.startSession(premadeTemplateId("Push Day A"))
+        val bench = firstExerciseOf(session)
+        repo.saveSessionExerciseNote(bench.id, "Grip slipped")
+        val stale = runCatching {
+            repo.replaceSessionExercise(bench.id, seededId("exercise", "Seated Cable Row"))
+        }.exceptionOrNull() as WorkoutNoteRemovalRequired
+        repo.replaceSessionExercise(bench.id, seededId("exercise", "Seated Cable Row"), stale.note)
+
+        val error = runCatching {
+            repo.removeSessionExercise(bench.id, stale.note, expectedExerciseId = bench.exerciseId)
+        }.exceptionOrNull()
+        assertTrue(error is SessionValidationException)
+        assertEquals("Seated Cable Row", firstExerciseOf(session).exerciseNameSnapshot)
+    }
+
+    @Test
+    fun unconfirmedReplacementPreservesTheNotedOccurrence() = runTest {
+        val session = repo.startSession(premadeTemplateId("Push Day A"))
+        val bench = firstExerciseOf(session).copy(note = "Grip slipped today")
+        db.dao().updateSessionExercise(bench)
+
+        val rejected = runCatching {
+            repo.replaceSessionExercise(bench.id, seededId("exercise", "Seated Cable Row"))
+        }
+        assertTrue("Replacement must ask before removing a workout note", rejected.isFailure)
+        assertEquals(bench, firstExerciseOf(session))
+        assertFalse(repo.session(session)!!.structureDirty)
+    }
+
+    @Test
     fun replacingAfterSetsInsertsALinkedRowAndKeepsOriginalSets() = runTest {
         val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
         val bench = firstExerciseOf(sessionId)
+        repo.saveSessionExerciseNote(bench.id, "Grip slipped")
         repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
         repo.logSet(bench.id, SetType.WORKING, 80.0, 7, 2)
 
@@ -526,6 +609,8 @@ class SessionRepositoryTest {
             rows.map { it.exerciseNameSnapshot },
         )
         val replacement = rows.single { it.id == replacementId }
+        assertEquals("Grip slipped", rows.first().note)
+        assertNull(replacement.note)
         assertEquals(bench.id, replacement.replacesSessionExerciseId)
         assertEquals(listOf(1, 2, 3, 4), rows.map { it.position })
         assertEquals(2, repo.loggedSets(bench.id).first().size)

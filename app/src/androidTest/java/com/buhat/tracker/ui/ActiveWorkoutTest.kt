@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
@@ -291,7 +292,7 @@ class ActiveWorkoutTest {
         compose.onNodeWithText("Top of range reached. Add 5 lb, restart at 6.").assertExists()
         compose.onNodeWithTag("target-exercise-settings").assertExists()
         compose.onNodeWithTag("weight-input").assertTextContains("135")
-        compose.onNodeWithTag("weight-input-plus").performClick()
+        compose.onNodeWithTag("weight-input-plus").performScrollTo().performClick()
         compose.onNodeWithTag("weight-input").assertTextContains("140")
 
         compose.onNodeWithTag("weight-input").performTextReplacement("135")
@@ -344,13 +345,16 @@ class ActiveWorkoutTest {
         compose.onNodeWithTag("log-set").performScrollTo().performClick()
         awaitText("100 lb × 8")
 
-        compose.onNodeWithTag("exercise-chip-Leg Extension").performScrollTo().performClick()
+        compose.onNodeWithTag("active-menu").performScrollTo()
+        compose.onNodeWithTag("exercise-chip-Leg Extension").performClick()
+        compose.onNodeWithTag("exercise-chip-Leg Extension").assertIsSelected()
         compose.onNodeWithTag("weight-input").performScrollTo().performTextReplacement("50")
         compose.onNodeWithTag("reps-input").performScrollTo().performTextReplacement("8")
         compose.onNodeWithTag("log-set").performScrollTo().performClick()
         awaitText("50 kg × 8")
 
-        compose.onNodeWithTag("exercise-chip-Bench Press").performScrollTo().performClick()
+        compose.onNodeWithTag("active-menu").performScrollTo()
+        compose.onNodeWithTag("exercise-chip-Bench Press").performClick()
         awaitText("100 lb × 8")
     }
 
@@ -934,6 +938,147 @@ class ActiveWorkoutTest {
         compose.onNodeWithTag("active-menu").performScrollTo().performClick()
         compose.onNodeWithText("Finish workout").performClick()
         closeSummary()
+    }
+
+    @Test
+    fun workoutNotesSurviveRecreationAndFinishUnderTheirOwnExercise() {
+        startPushDayA()
+        val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+        val session = runBlocking { repo.activeSession().first()!!.id }
+        runBlocking {
+            repo.saveExercisePreferences(seededId("exercise", "Bench Press"), null, null, "Keep elbows tucked", false)
+        }
+        compose.onNodeWithText("Add note").performScrollTo().performClick()
+        compose.onNodeWithTag("workout-note-input").performTextReplacement("Grip slipped today")
+        compose.onNodeWithText("Save").performClick()
+        awaitText("Grip slipped today")
+        compose.onNodeWithTag("exercise-chip-Incline Dumbbell Press").performScrollTo().performClick()
+        compose.onNodeWithText("Grip slipped today").assertDoesNotExist()
+        compose.onNodeWithText("Add note").performScrollTo().performClick()
+        compose.onNodeWithTag("workout-note-input").performTextReplacement("Lowered the bench")
+        compose.activityRule.scenario.recreate()
+        awaitTag("workout-note-input")
+        compose.onNodeWithTag("workout-note-input").assertTextContains("Lowered the bench")
+        compose.onNodeWithText("Save").performClick()
+        awaitText("Lowered the bench")
+        compose.onNodeWithTag("exercise-chip-Bench Press").performScrollTo().performClick()
+        compose.onNodeWithTag("exercise-note").assertTextEquals("Keep elbows tucked")
+        compose.onNodeWithText("Grip slipped today").assertExists()
+        compose.onNodeWithTag("edit-workout-note").performScrollTo().performClick()
+        compose.onNodeWithTag("workout-note-input").assertTextContains("Grip slipped today")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithTag("weight-input").performScrollTo().performTextReplacement("80")
+        compose.onNodeWithTag("reps-input").performScrollTo().performTextReplacement("8")
+        compose.onNodeWithTag("log-set").performScrollTo().performClick()
+        awaitTag("set-row-1")
+        compose.onNodeWithTag("active-menu").performScrollTo().performClick()
+        compose.onNodeWithText("Finish workout").performClick()
+        awaitTag("screen-WorkoutSummary")
+        for (note in listOf("Grip slipped today", "Lowered the bench")) {
+            compose.onNodeWithTag("screen-WorkoutSummary").performScrollToNode(hasText(note))
+            compose.onNodeWithText(note).assertExists()
+        }
+        closeSummary()
+        compose.onNodeWithTag("tab-Progress").performClick()
+        compose.onNodeWithTag("segmented-History").performClick()
+        awaitTag("workout-history-$session")
+        compose.onNodeWithTag("workout-history-$session").performClick()
+        compose.onNodeWithText("Grip slipped today").assertExists()
+        compose.onNodeWithText("Lowered the bench").assertExists()
+    }
+
+    @Test
+    fun savedWorkoutNoteSurvivesCancelledRemovalAndOnlyConfirmedReplacementClearsIt() {
+        startPushDayA()
+        val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+        val session = runBlocking { repo.activeSession().first()!!.id }
+        val bench = runBlocking { repo.sessionExercises(session).first().first() }
+        compose.onNodeWithText("Add note").performScrollTo().performClick()
+        compose.onNodeWithTag("workout-note-input").performTextReplacement("Left shoulder sore")
+        compose.onNodeWithText("Save").performClick()
+        awaitText("Left shoulder sore")
+
+        compose.onNodeWithTag("remove-session-exercise").performScrollTo().performClick()
+        compose.onNodeWithText("Remove exercise and workout note?").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        fun pickReplacement() {
+            compose.onNodeWithTag("replace-session-exercise").performScrollTo().performClick()
+            compose.onNodeWithTag("session-picker-Seated Cable Row").performScrollTo().performClick()
+            awaitText("Replace exercise and remove workout note?")
+        }
+        pickReplacement()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithTag("exercise-chip-Bench Press").assertIsSelected()
+        compose.onNodeWithText("Left shoulder sore").assertExists()
+        pickReplacement()
+        compose.onNodeWithTag("confirm-note-removal").performClick()
+        awaitTag("exercise-chip-Seated Cable Row")
+        val rows = runBlocking { repo.sessionExercises(session).first() }
+        assertEquals(3, rows.size)
+        assertEquals("Seated Cable Row", rows.single { it.id == bench.id }.exerciseNameSnapshot)
+        assertNull(rows.single { it.id == bench.id }.note)
+    }
+
+    @Test
+    fun confirmedRemovalOfANotedExerciseDeletesItWithItsNote() {
+        startPushDayA()
+        val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+        val session = runBlocking { repo.activeSession().first()!!.id }
+        val bench = runBlocking { repo.sessionExercises(session).first().first() }
+        runBlocking { repo.saveSessionExerciseNote(bench.id, "Left shoulder sore") }
+        awaitText("Left shoulder sore")
+
+        compose.onNodeWithTag("remove-session-exercise").performScrollTo().performClick()
+        compose.onNodeWithText("Remove exercise and workout note?").assertExists()
+        compose.onNodeWithTag("confirm-note-removal").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("exercise-chip-Bench Press")).fetchSemanticsNodes().isEmpty()
+        }
+        assertNull(runBlocking { repo.sessionExercises(session).first().singleOrNull { it.id == bench.id } })
+    }
+
+    @Test
+    fun workoutNoteSaveFailureKeepsEditableDraftForRetry() {
+        startPushDayA()
+        val db = ApplicationProvider.getApplicationContext<BuhatApplication>().container.database.openHelper.writableDatabase
+        db.execSQL("CREATE TRIGGER fail_note BEFORE UPDATE OF note ON SessionExercise BEGIN SELECT RAISE(ABORT, 'disk write failed'); END")
+        compose.onNodeWithText("Add note").performScrollTo().performClick()
+        compose.onNodeWithTag("workout-note-input").performTextReplacement("Left shoulder sore")
+        compose.onNodeWithText("Save").performClick()
+        awaitTag("workout-note-error")
+        compose.onNodeWithTag("workout-note-input").assertTextContains("Left shoulder sore")
+        db.execSQL("DROP TRIGGER fail_note")
+        compose.onNodeWithText("Save").performClick()
+        awaitText("Edit note")
+        compose.onNodeWithText("Left shoulder sore").assertExists()
+    }
+
+    @Test
+    fun failedNoteSaveErrorSurvivesRecreationAndRetries() {
+        startPushDayA()
+        val container = ApplicationProvider.getApplicationContext<BuhatApplication>().container
+        val db = container.database.openHelper.writableDatabase
+        db.execSQL("CREATE TRIGGER fail_note BEFORE UPDATE OF note ON SessionExercise BEGIN SELECT RAISE(ABORT, 'disk write failed'); END")
+        compose.onNodeWithText("Add note").performScrollTo().performClick()
+        compose.onNodeWithTag("workout-note-input").performTextReplacement("Grip slipped")
+        compose.onNodeWithText("Save").performClick()
+        awaitTag("workout-note-error")
+
+        compose.activityRule.scenario.recreate()
+        awaitTag("workout-note-input")
+        awaitTag("workout-note-error")
+        compose.onNodeWithTag("workout-note-input").assertTextContains("Grip slipped")
+        db.execSQL("DROP TRIGGER fail_note")
+        compose.onNodeWithText("Save").performClick()
+        awaitText("Edit note")
+        assertEquals(
+            "Grip slipped",
+            runBlocking {
+                container.repository.sessionExercises(
+                    container.repository.activeSession().first()!!.id,
+                ).first().first().note
+            },
+        )
     }
 
     @Test
