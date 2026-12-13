@@ -426,15 +426,20 @@ internal fun HistorySetLine(
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics(mergeDescendants = true) {}
         .testTag("$tagPrefix-${set.id}"), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        set.side?.let { Text("${if (it == SetSide.LEFT) "L" else "R"}${position ?: ""}") }
+        set.sideLabel(position)?.let { Text(it) }
         SetTypeBadge(set.setType)
         Column(Modifier.weight(1f)) {
-            Text("${formatWeight(set.weightKg, unit)} × ${set.reps}")
+            Text(set.weightAndReps(unit))
             set.rir?.let { Text("RIR ${rirLabel(it)}", style = MaterialTheme.typography.bodySmall) }
         }
         if (set.id in prs) PrBadge()
     }
 }
+
+internal fun LoggedSetRecord.sideLabel(position: Int?): String? =
+    side?.let { "${if (it == SetSide.LEFT) "L" else "R"}${position ?: ""}" }
+
+internal fun LoggedSetRecord.weightAndReps(unit: WeightUnit): String = "${formatWeight(weightKg, unit)} × $reps"
 
 internal fun workingPositions(sets: List<LoggedSetRecord>): Map<String, Int> =
     SetSide.entries.flatMap { numberWorkingSets(sets, it) }.associate { it.set.id to it.position }

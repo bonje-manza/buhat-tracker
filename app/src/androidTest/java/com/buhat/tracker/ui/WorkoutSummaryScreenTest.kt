@@ -1,11 +1,25 @@
 package com.buhat.tracker.ui
 
 import androidx.activity.compose.setContent
+import android.content.Intent
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
@@ -22,6 +36,7 @@ import com.buhat.tracker.BuhatApplication
 import com.buhat.tracker.MainActivity
 import com.buhat.tracker.data.BuhatRepository
 import com.buhat.tracker.data.SettingsStore
+import com.buhat.tracker.data.StrongMapping
 import com.buhat.tracker.data.seededId
 import com.buhat.tracker.data.local.Exercise
 import com.buhat.tracker.data.local.LoggedSet
@@ -40,6 +55,8 @@ import java.util.UUID
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +69,8 @@ import kotlinx.coroutines.flow.emitAll
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestRule
@@ -180,6 +199,229 @@ class WorkoutSummaryScreenTest {
         compose.onNodeWithTag("segmented-History").assertIsSelected()
         compose.onNodeWithTag("workout-history-$id").assertExists()
         compose.onNodeWithTag("view-summary-$id").assertExists()
+    }
+
+    /** Intercept the chooser only. Preview, PNG generation, provider and intent are real. */
+    @Suppress("DEPRECATION")
+    private fun shareStreams(expectedAction: String): List<Uri> {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        var chooser: Intent? = null
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_CHOOSER) return null
+                chooser = intent
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            compose.onNodeWithText("Share").performClick()
+            compose.waitUntil(5_000) { chooser != null }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+        val target = requireNotNull(chooser!!.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+        assertEquals(expectedAction, target.action)
+        assertEquals("image/png", target.type)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, target.flags and
+            (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        assertFalse(target.hasExtra(Intent.EXTRA_TEXT))
+        val streams = if (expectedAction == Intent.ACTION_SEND) {
+            listOf(requireNotNull(target.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)))
+        } else requireNotNull(target.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM))
+        val clip = requireNotNull(target.clipData)
+        assertEquals(streams, (0 until clip.itemCount).map { clip.getItemAt(it).uri })
+        val resolver = compose.activity.contentResolver
+        streams.forEach { uri ->
+            assertEquals("content", uri.scheme)
+            assertEquals("${compose.activity.packageName}.workout-share", uri.authority)
+            assertEquals("image/png", resolver.getType(uri))
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
+            assertEquals("image/png", bounds.outMimeType)
+            assertEquals(1080, bounds.outWidth)
+            assertEquals(1350, bounds.outHeight)
+        }
+        return streams
+    }
+
+    @Test fun savedWorkoutSharesOnlyPerformedExercisesAndFullAddsTheirSets() {
+        val id = seedSummaryFixture()
+        runBlocking {
+            container.database.dao().insertExercises(listOf(
+                Exercise("fixture-bench", "Library name", muscleGroup = "Chest", equipment = "Barbell",
+                    isCustom = true, createdAt = 1L, weightUnitOverride = "LB", note = "Private cue"),
+            ))
+        }
+        openHistorySummary(id)
+        compose.onNodeWithText("Share").performClick()
+        awaitTag("share-page")
+        compose.onNodeWithTag("segmented-Compact").assertIsSelected()
+        fun pageText() = compose.onNodeWithTag("share-page").fetchSemanticsNode()
+            .config[SemanticsProperties.ContentDescription].single()
+        val compact = pageText()
+        val originalFile = shareStreams(Intent.ACTION_SEND)
+        assertEquals(originalFile, shareStreams(Intent.ACTION_SEND))
+        assertEquals(listOf("Bench Press", "Unilateral Cable Raise", "Push-up", "Bench Press", "Calf Raise"),
+            compact.lines().filter { it in listOf("Bench Press", "Unilateral Cable Raise", "Push-up", "Calf Raise") })
+        assertTrue("×" !in compact)
+        compose.onNodeWithTag("segmented-Full record").performClick()
+        awaitTag("share-page")
+        val full = pageText()
+        listOf(compact, full).forEach { text ->
+            listOf("Phase 24 Fixture", "45:00", "3 exercises", "6 sets", "61 reps", "1940 kg").forEach {
+                assertTrue("Missing $it", it in text)
+            }
+            listOf("Private cue", "Imported workout note", "Bench note only", "Cable note only",
+                "Second bench occurrence", "Skipped today", "Unperformed exercise").forEach {
+                assertTrue("Unexpected $it", it !in text)
+            }
+        }
+        assertEquals(listOf("Warmup  88.2 lb × 10", "Working  176.4 lb × 8  RIR 2",
+            "Failure  176.4 lb × 6  RIR 0", "L1  Working  10 kg × 12  RIR 4+",
+            "R1  Working  10 kg × 10", "Working  0 kg × 15", "Working  132.3 lb × 10",
+            "Warmup  20 kg × 5"), full.lines().filter { "×" in it })
+        runBlocking { container.repository.deleteFinishedSession(id) }
+        awaitTag("summary-missing")
+        compose.onNodeWithTag("share-page").assertDoesNotExist()
+    }
+
+    @Test fun longCompactAndFullRecordsShareEveryPreviewPageInOrder() {
+        val id = seedSummaryFixture()
+        val name = "Cable raise with a deliberately long exercise name for wrapping"
+        runBlocking {
+            val dao = container.database.dao()
+            for (i in 1..30) {
+                val occ = "long-$i"
+                dao.insertSessionExercises(listOf(SessionExercise(occ, id, occ, "$name $i", 6 + i, 1, 1, 30, null)))
+                dao.insertSets((1..(if (i == 30) 30 else 1)).map { rep ->
+                    LoggedSet("$occ-$rep", occ, SetType.WORKING, rep, i.toDouble(), rep, null, rep.toLong())
+                })
+            }
+        }
+        openHistorySummary(id)
+        compose.onNodeWithText("Share").performClick()
+        for (full in listOf(false, true)) {
+            if (full) compose.onNodeWithTag("segmented-Full record").performClick()
+            awaitTag("share-page")
+            val streams = shareStreams(Intent.ACTION_SEND_MULTIPLE)
+            assertTrue(streams.size > 1)
+            val descriptions = streams.mapIndexed { index, uri ->
+                assertEquals("page-${index + 1}.png", uri.lastPathSegment)
+                if (index > 0) compose.onNodeWithText("Next").performClick()
+                awaitTag("share-page")
+                compose.onNodeWithText("Page ${index + 1} of ${streams.size}").assertExists()
+                compose.onNodeWithTag("share-page").fetchSemanticsNode()
+                    .config[SemanticsProperties.ContentDescription].single()
+            }
+            val lines = descriptions.flatMap { it.lines() }
+            assertEquals((1..30).map { "$name $it" }, lines.filter { it.startsWith(name) && "continued" !in it })
+            if (full) {
+                assertTrue(descriptions.drop(1).any { "$name 30 (continued)" in it })
+                assertEquals((1..30).map { "Working  30 kg × $it" }, lines.filter { it.startsWith("Working  30 kg ×") })
+            } else assertTrue(lines.none { "×" in it })
+        }
+        compose.onNodeWithTag("back").performClick()
+        awaitTag("screen-WorkoutSummary")
+    }
+
+    @Test fun importedWorkoutCanRegenerateAnEvictedPageAndPrunesOnlyExpiredExports() {
+        val context = compose.activity
+        val fixture = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("strong-export-sanitized.csv").bufferedReader().use { it.readText() }
+        val workout = runBlocking {
+            container.repository.importStrong(fixture, listOf(
+                StrongMapping(sourceName = "Seated Row (Cable)", existingExerciseId = seededId("exercise", "Seated Cable Row")),
+            ))
+            container.repository.history().first().first { it.templateNameSnapshot == "FBEOD" }
+        }
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                BuhatTheme { WorkoutSummaryScreen(container.repository, workout.id, false, container.restTimer, {}) }
+            }
+        }
+        awaitTag("summary-share")
+        compose.onNodeWithTag("summary-share").performClick()
+        awaitTag("share-page")
+        val compact = shareStreams(Intent.ACTION_SEND).single()
+        val expired = File(context.cacheDir, "workout-share/${UUID.randomUUID()}")
+        assertTrue(expired.mkdir())
+        File(expired, "page-1.png").writeText("expired")
+        assertTrue(expired.setLastModified(1_000L))
+        try {
+            compose.onNodeWithTag("segmented-Full record").performClick()
+            awaitTag("share-page")
+            assertFalse("Starting a new export should prune expired files even if the chooser is cancelled", expired.exists())
+            context.contentResolver.openInputStream(compact)!!.use { assertTrue(it.read() != -1) }
+            val description = compose.onNodeWithTag("share-page").fetchSemanticsNode()
+                .config[SemanticsProperties.ContentDescription].single()
+            assertTrue("Failure  90 kg × 5  RIR 1" in description)
+            assertFalse("Felt strong" in description)
+            val full = shareStreams(Intent.ACTION_SEND).single()
+            // Simulate Android reclaiming the cache while the preview is still on screen.
+            assertEquals(1, context.contentResolver.delete(full, null, null))
+            compose.onNodeWithText("Share").performClick()
+            awaitTag("share-retry")
+            compose.onNodeWithTag("share-retry").performClick()
+            awaitTag("share-page")
+            assertTrue(full != shareStreams(Intent.ACTION_SEND).single())
+        } finally {
+            expired.deleteRecursively()
+        }
+    }
+
+    @Test fun maximumWidthWorkoutAndExerciseNamesFitWithTheirFirstSet() = runBlocking {
+        val id = seedSummaryFixture()
+        val saved = container.repository.finishedWorkout(id).first()!!
+        val wideName = List(13) { "W".repeat(14) }.joinToString(" ")
+        val exercise = saved.exercises.first().copy(exerciseNameSnapshot = "$wideName lift")
+        val workout = saved.copy(templateNameSnapshot = wideName, exercises = listOf(exercise))
+        for (full in listOf(false, true)) {
+            val pages = renderWorkoutPages(compose.activity, workout, emptyMap(), WeightUnit.KG, full)
+            assertTrue(wideName in pages.first().description)
+            val exercisePage = pages.single { exercise.exerciseNameSnapshot in it.description.lines() }
+            if (full) assertTrue("Warmup  40 kg × 10" in exercisePage.description)
+        }
+    }
+
+    @Test fun restoringPreviewDuringReceiverLookupKeepsShareUsable() {
+        val id = seedSummaryFixture()
+        val visible = mutableStateOf(true)
+        val lookup = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val context = object : ContextWrapper(compose.activity) {
+            override fun getPackageManager(): PackageManager {
+                if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+                    lookup.countDown()
+                    check(resume.await(15, TimeUnit.SECONDS))
+                }
+                return super.getPackageManager()
+            }
+        }
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                val holder = rememberSaveableStateHolder()
+                if (visible.value) holder.SaveableStateProvider(id) {
+                    CompositionLocalProvider(LocalContext provides context) {
+                        BuhatTheme { WorkoutSummaryScreen(container.repository, id, false, container.restTimer, {}) }
+                    }
+                }
+            }
+        }
+        awaitTag("summary-share")
+        compose.onNodeWithTag("summary-share").performClick()
+        awaitTag("share-page")
+        try {
+            compose.onNodeWithText("Share").performClick()
+            assertTrue(lookup.await(5, TimeUnit.SECONDS))
+            compose.runOnIdle { visible.value = false }
+            compose.waitForIdle()
+        } finally {
+            resume.countDown()
+        }
+        compose.runOnIdle { visible.value = true }
+        awaitTag("share-page")
+        compose.onNodeWithTag("share-send").assertIsEnabled()
     }
 
     @Test fun summarySurvivesActivityRecreation() {

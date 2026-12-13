@@ -1,6 +1,7 @@
 package com.buhat.tracker.ui.screens
 
 import android.annotation.SuppressLint
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -86,7 +87,17 @@ fun WorkoutSummaryScreen(
     }
     val loaded = data
     val workout = loaded?.workout
-    BuhatScreen(title = "Workout summary", onBack = onBack) {
+    var preview by rememberSaveable(sessionId) { mutableStateOf(false) }
+    if (preview && workout != null && !failed) {
+        BackHandler { preview = false }
+        WorkoutSharePreview(workout, loaded.units, loaded.globalUnit, onBack = { preview = false })
+        return
+    }
+    BuhatScreen(title = "Workout summary", onBack = onBack, action = {
+        if (workout != null && !failed) {
+            TextButton(onClick = { preview = true }, modifier = Modifier.testTag("summary-share")) { Text("Share") }
+        }
+    }) {
         when {
             failed -> {
                 BuhatEmptyState("Could not load workout", "Try again or go back.", Modifier.testTag("summary-error"))
