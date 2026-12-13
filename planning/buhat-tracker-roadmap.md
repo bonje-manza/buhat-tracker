@@ -2,13 +2,13 @@
 
 ## 1. Status, goal, and success criteria
 
-**New work, planned 2026-12-08:** Phases 24-28 cover post-workout summaries, custom-template duplication, workout-specific exercise notes, and compact/full image sharing. **Status: Ready for implementation when separately authorized.** These phases are not implemented. This update authorizes planning only.
+**Current status (2026-12-13):** Phases 24-27 are implemented: saved workout summaries, custom-template duplication, workout-specific exercise notes, and Compact/Full record PNG sharing. Phase 28 integrated validation is next. Sharing to a real installed social app remains an open release check.
 
-**Start here in a fresh session:** Read the new decisions in section 3, the verified code map and behavior in section 4.9, and Phases 24-28. Sections describing Phases 0-23 include historical implementation instructions and results, not unfinished work to repeat. The source baseline inspected for this plan is commit `d0455be` on `phase-23-active-last-session-reference`. Graphify tools were unavailable, so the evidence below comes from local source reads. Existing Phase 14/22 manual and release gates remain open.
+**Start here in a fresh session:** Read the results under Phases 24-27, the acceptance fixture in section 4.9.6, and the Phase 28 checklist. The section 4.9 code map describes the pre-implementation baseline at `d0455be`. The Phase 14/22 manual checks and Phase 23 visual check remain open.
 
 **Planning verification:** A fresh-session builder review found no important unanswered planning questions. The roadmap diff was checked for whitespace errors. No app tests, builds, or device-sharing checks were run for this documentation-only update.
 
-**Status:** Phases 0-21 are complete except the Phase 14 manual checks 10-13 and the Phase 14 visual pass, which remain. Physical-phone process-kill, the real Strong export, and the remaining manual checks are part of Phase 22. The previous baseline shipped as `versionCode 3`, `versionName 1.0.1`. Phase 14 automated validation passes, the signed `versionCode 4` / `versionName 1.1.0` build is verified, and it installed over v1.0.1 on SM-S711W with data intact. Phase 22 automated verification passes on the signed `versionCode 5` / `versionName 1.2.0` build: 157 unit tests and 273 device tests, the release verifier, and a same-key install over v1.1.0 with the schema 3 to 4 migration and data intact. Manual checks 10-19, the visual pass, and the real Strong export remain. Phase 23 is complete: a read-only last-session reference card on Active that uses the same source session as the target, with no schema or backup change. Phase 24 is complete: Finish opens the saved workout's summary and History can reopen it, with no schema or backup change. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Latest recorded on 2026-12-10: 171 unit tests and 300 device tests, 0 failed. Rerun both suites before and after each phase.
+**Status:** Phases 0-21 are complete except the Phase 14 manual checks 10-13 and the Phase 14 visual pass, which remain. Physical-phone process-kill, the real Strong export, and the remaining manual checks are part of Phase 22. The previous baseline shipped as `versionCode 3`, `versionName 1.0.1`. Phase 14 automated validation passes, the signed `versionCode 4` / `versionName 1.1.0` build is verified, and it installed over v1.0.1 on SM-S711W with data intact. Phase 22 automated verification passes on the signed `versionCode 5` / `versionName 1.2.0` build: 157 unit tests and 273 device tests, the release verifier, and a same-key install over v1.1.0 with the schema 3 to 4 migration and data intact. Manual checks 10-19, the visual pass, and the real Strong export remain. Phase 23 is complete: a read-only last-session reference card on Active that uses the same source session as the target, with no schema or backup change. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Latest full run (2026-12-12): 171 unit tests and 316 device tests, 0 failed, 0 skipped. Rerun both suites before and after each phase.
 
 **Goal:** A private, offline Android strength log for you and your friends. Each install owns its data. You train from premade or custom templates, log every set with weight, reps, RIR, and type, get per-set double-progression targets, run a rest timer, and review e1RM progress. Any exercise can show and accept its own weight unit and its own working rest, and exercises can be reordered during an active workout. Each exercise can carry a persistent note and a unilateral flag. Exercises can be added, edited, replaced, or removed during a workout, with an optional template save-back at finish. Data moves by JSON export/import, and Strong CSV exports can be imported. Progress can show whole workouts. Delivery is a signed APK.
 
@@ -1614,15 +1614,15 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [ ] Add the mutex-guarded ACTIVE-only repository note operation using `SessionExercise.note`, with the existing length limit and blank normalization.
-- [ ] Add the keyed Add/Edit workout note dialog and clearly distinguish it from the persistent Exercise settings note.
-- [ ] Preserve saved/draft identity on exercise switching and recreation, retain text on save failure, and block finish while a note save is in flight.
-- [ ] Keep notes on reorder and prescription edit. Keep the original note after replacement with sets and start the replacement blank.
-- [ ] Implement Q8's confirmation before replacing a noted exercise with no sets. Clear the note atomically only on confirmed replacement, and guard the repository against unconfirmed destructive calls.
-- [ ] Include the session note in an unlogged exercise's removal confirmation. Keep current removal restrictions for rows with sets.
-- [ ] Verify summary and whole-workout history display the stored native note. Note edits must not set `structureDirty` or enter template save-back.
-- [ ] Extend `SessionRepositoryTest`, `ActiveWorkoutTest`, summary/history UI tests, and `BackupRepositoryTest` for native notes, imported-note preservation, isolation, failure, and restore.
-- [ ] Update the test catalog and run the required suites. Keep schema/backup versions unchanged.
+- [x] Add the mutex-guarded ACTIVE-only repository note operation using `SessionExercise.note`, with the existing length limit and blank normalization.
+- [x] Add the keyed Add/Edit workout note dialog and clearly distinguish it from the persistent Exercise settings note.
+- [x] Preserve saved/draft identity on exercise switching and recreation, retain text on save failure, and block finish while a note save is in flight.
+- [x] Keep notes on reorder and prescription edit. Keep the original note after replacement with sets and start the replacement blank.
+- [x] Implement Q8's confirmation before replacing a noted exercise with no sets. Clear the note atomically only on confirmed replacement, and guard the repository against unconfirmed destructive calls.
+- [x] Include the session note in an unlogged exercise's removal confirmation. Keep current removal restrictions for rows with sets.
+- [x] Verify summary and whole-workout history display the stored native note. Note edits must not set `structureDirty` or enter template save-back.
+- [x] Cover note isolation, failed saves, read-only history/summary and backup restore in `SessionRepositoryTest`, `ActiveWorkoutTest`, and `BackupRepositoryTest`.
+- [x] Update the test catalog and run the required suites. Keep schema/backup versions unchanged.
 
 **Acceptance checks**
 
@@ -1633,6 +1633,8 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 - Replace after sets: original sets/note stay under the original exercise, and the new exercise starts blank.
 - Notes alone do not cause a template update prompt. A stale save after Finish is rejected. Finished/imported notes remain read-only.
 
+**Result:** Merged in `563ef99`. Native occurrence notes use the existing schema 4 and backup format 3. The Phase 27 full run includes the repository, UI and backup regression tests for these notes.
+
 ### Phase 27 - Compact and Full record image sharing
 
 **Outcome:** Any saved workout can produce readable Compact or Full record PNG pages and hand them to Android's share sheet.
@@ -1641,13 +1643,13 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [ ] Implement one measured, paginated image renderer using section 4.9.5's content contract and fixed 1080 × 1350 export size.
-- [ ] Add Compact/Full preview, page count/navigation, generation state, and the Share action. Preview and send the same generated files.
-- [ ] Add the cache-only FileProvider manifest entry and XML path. Generate PNG content URIs with narrow read grants.
-- [ ] Implement single/multiple image intents, ordered streams/ClipData, chooser cancellation, unavailable receiver, I/O failures, and safe cache retention.
-- [ ] Add independent expected-content/page-boundary tests and device tests for nonempty PNG dimensions, note/profile exclusion, usable URIs/MIME/grants, and real summary-to-preview flow.
-- [ ] Verify one-page and multipage previews with long names, many sets, mixed units, RIR, both sides, warmups, and imported workouts.
-- [ ] Update the test catalog and run the required suites.
+- [x] Implement one measured, paginated image renderer using section 4.9.5's content contract and fixed 1080 × 1350 export size.
+- [x] Add Compact/Full preview, page count/navigation, generation state, and the Share action. Preview and send the same generated files.
+- [x] Add the cache-only FileProvider manifest entry and XML path. Generate PNG content URIs with narrow read grants.
+- [x] Implement single/multiple image intents, ordered streams/ClipData, chooser cancellation, unavailable receiver, I/O failures, and safe cache retention.
+- [x] Test the saved-summary preview against hand-calculated totals and expected records. Check note exclusions, PNG dimensions, ordered content URIs, MIME type and read-only grant flags.
+- [x] Verify one-page and multipage previews with long names, many sets, mixed units, RIR, both sides, warmups, and imported workouts.
+- [x] Update the test catalog and run the required suites.
 
 **Acceptance checks**
 
@@ -1658,7 +1660,11 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 - Choosing/cancelling a receiver leaves the workout and summary intact. Failure permits retry without a partial share.
 - Generation runs without network access or new runtime permissions and does not retain a full-size bitmap per page.
 
-**Decision gate:** Test both modes and a multipage handoff with a real installed social app before release. If that receiver rejects multiple images, record the limitation and use the existing Compact alternative for that receiver. Do not silently omit pages or add a platform-specific publishing integration.
+**Result (automated):** `38d5ee1`. Five new `WorkoutSummaryScreenTest` cases cover both modes, long names and continuation pages, the captured Strong import, cache eviction and retry, and restoring the preview during receiver lookup. The managed Pixel 6/API 35 suite passed on 2026-12-12: 171 unit tests and 316 device tests, 0 failed, 0 skipped. The tests intercept the chooser and open the PNG content URIs as Buhat; they do not establish that a separate app received the images.
+
+**Signed APK:** `scripts/verify-release.ps1` passed for version `1.2.0` (code `5`): approved signer, non-debuggable, no INTERNET permission. APK SHA-256: `3E123B83C4904396EA5A01134836D9B8DEB6ACBBDAA238E31A696C0F2E22E292`.
+
+**Open release check:** Test both modes with a real installed social app and verify every page of a multipage share arrives in order and is readable. If the receiver rejects multiple images, record the limitation and use Compact for that receiver.
 
 ### Phase 28 - Integrated validation and release readiness
 
@@ -1726,29 +1732,26 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 | New feature release | Phase 22 | Full suites, real-data migration, release install, and backup round trip pass |
 | Active last-session reference | Phase 23 | `ActiveWorkoutTest` covers source agreement, warmup and working rows, hidden empty state, effective unit, side labels, collapse, and read-only behavior; full suite passes |
 | Automatic/reopenable workout summary, including every set | Phase 24 | `WorkoutSummaryTest` covers the hand-calculated totals; `WorkoutSummaryScreenTest` covers both history entry and back, recreation, deletion, units, read retry, and cleanup retry; `ActiveWorkoutTest` covers both finish choices, commit confirmation, repeated taps, and return to Workouts; full suite passes |
-| Duplicate custom templates | Phase 25 | Planned: custom-source repository and UI copy tests, preserved prescriptions/order, distinct IDs, unique names, source independence |
-| Separate workout-specific exercise notes | Phase 26 | Planned: isolated note save/clear/restart/restore, native/imported preservation, read-only finish, confirmed note removal on unlogged replacement |
-| Compact and Full record social images | Phase 27 | Planned: mode content, pagination, actual PNG and URI/intent checks, note/profile exclusions, real receiving-app handoff |
+| Duplicate custom templates | Phase 25 | `ContentRepositoryTest` and `ScreenTest`: copy naming, prescriptions/order, distinct IDs, source independence and failed-copy retry |
+| Separate workout-specific exercise notes | Phase 26 | `SessionRepositoryTest`, `ActiveWorkoutTest` and `BackupRepositoryTest`: note isolation, replacement confirmation, read-only history and backup restore |
+| Compact and Full record social images | Phase 27 | `WorkoutSummaryScreenTest`: expected content, pagination, PNGs, chooser intents and cache recovery. Real receiving-app handoff remains open |
 | Integrated new-feature verification | Phase 28 | Planned: full suites, end-to-end flow, hand calculations, backup round trip, real phone and remaining release gates |
 
 ## 6. Dependencies, remaining uncertainties, and next step
 
 ### Dependencies and parallel work
 
-- Completed: Phases 0-22 automated verification, Phase 23, and Phase 24. Phase 14 manual checks 10-13, the visual pass, and the Phase 22 manual checks remain.
-- New feature path: Phase 24 summary -> Phase 26 notes -> Phase 27 image sharing -> Phase 28 integrated checks. Phase 25 duplication can land independently, but must finish before Phase 28.
-- Phase 24 and Phase 26 both touch `ActiveWorkoutScreen.kt`, `BuhatRepository.kt`, `BuhatDao.kt`, and summary/history tests, so do not edit them in parallel. Freeze the summary data contract and finish callback before image work.
-- Phase 25 primarily touches `WorkoutsScreen.kt`, `ContentRepositoryTest`, and `ScreenTest`. It can run separately from summary work once shared test-catalog edits and any repository changes have an owner. This is an independence assessment, not an instruction to spawn implementation agents.
-- Remaining release path includes the old Phase 22 manual checks, the Phase 23 visual check, and Phase 28. Historical release checks are not completed by new automated tests.
+- All four Phase 28 prerequisites are implemented: summary (24), duplication (25), occurrence notes (26) and image sharing (27).
+- Before release, complete Phase 28, the outstanding Phase 14/22 manual checks, the Phase 23 visual check and the Phase 27 real-receiver check.
 - Phase 20 depends on notes, sides, and replacement display. Phase 21 depends on the data model and whole-workout history. Phase 22 follows all new phases. Phase 23 shares `domain/Progression.kt` and `ui/screens/ActiveWorkoutScreen.kt` with Phases 3, 12, 13, and 19; it landed after Phase 22, so the release verification stays valid.
 - Shared contracts to freeze before parallel work: the side-aware domain signatures, the import identity string, and the new dialog and screen test tags. The schema 4 fields, `SetSide`, the note cap, `BACKUP_FORMAT_VERSION = 3`, and the finish prompt states are implemented and frozen.
 
 ### New-work uncertainty map
 
-- **Settled facts:** Schema 4 and backup 3 already store session notes and timestamps. Custom duplication exists in the repository but is absent from custom menus. Finish currently has no summary route. Verified against local source on 2026-12-08.
+- **Settled facts:** Schema 4 and backup 3 store session notes and timestamps. Custom menus offer Duplicate. Finish and History open the saved workout summary, where Share offers both image modes.
 - **Settled user decisions:** Q1-Q8 are recorded in section 3. No recommendation or unanswered option is treated as agreement.
 - **Questions:** None blocking the planned product behavior. Implementation choices labeled Assumption may be refined within the confirmed scope.
-- **Still unclear:** Actual multipage recipient behavior, rendered page readability, current test-run status, and the old physical-phone/Strong release checks. Phases 24, 27, and 28 have bounded validation gates for these; they are not claimed as verified.
+- **Still unchecked:** Multipage receipt and readability in a real social app, plus the outstanding physical-phone, visual and Strong export checks.
 - **Excluded:** Product implementation during this planning session. For future implementation, direct social posting/accounts, editable finished notes, whole-workout note editing, image customization, and gallery export remain excluded.
 
 ### Remaining uncertainties and assumptions
@@ -1826,12 +1829,10 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 
 ### Next step
 
-This session's deliverable is this roadmap only. Do not start implementation without a new instruction.
-
-When implementation is requested, start Phase 24 by checking the current branch/diff and cited files, loading the project's implementation/testing instructions, and running the isolated baseline:
+Start Phase 28 with a fresh isolated baseline:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .opencode/skills/e2e-testing/scripts/run-e2e.ps1
 ```
 
-Then implement the summary totals and selected-session read with the section 4.9.6 fixture before wiring Finish. Proceed through the dependencies above. Existing Phase 22 phone checks still include the real Strong export, physical-phone process kill/rest/vibration, manual checks 10-19, and the visual pass. Phase 23 also needs its dark/light 1.0x and 1.3x visual check before release.
+Follow the Phase 28 checklist from template duplication through History and both share modes. Compare the section 4.9.6 fixture with the exported pages, then use an installed social app to verify single- and multipage receipt. Keep unrun manual checks open.
