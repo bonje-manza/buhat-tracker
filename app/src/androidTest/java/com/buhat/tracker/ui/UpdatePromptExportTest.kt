@@ -73,7 +73,7 @@ class UpdatePromptExportTest {
         }
 
         compose.waitUntil(5_000) {
-            compose.onAllNodes(hasTestTag("update-prompt")).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("update-export") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("update-export").performClick()
         compose.waitUntil(5_000) {

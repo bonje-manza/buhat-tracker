@@ -2,13 +2,13 @@
 
 ## 1. Status, goal, and success criteria
 
-**Current status (2026-12-13):** Phases 24-27 are implemented: saved workout summaries, custom-template duplication, workout-specific exercise notes, and Compact/Full record PNG sharing. Phase 28 integrated validation is next. Sharing to a real installed social app remains an open release check.
+**Current status (2026-12-19):** Phases 0-28 are complete. The signed `versionCode 6` / `versionName 1.3.0` build passes the full isolated suite (171 unit tests, 319 device tests, 0 failed, 0 skipped) and the release verifier. The owner confirmed all manual checks and the visual pass on 2026-12-19. See Phase 28 for release evidence and the exported APK.
 
-**Start here in a fresh session:** Read the results under Phases 24-27, the acceptance fixture in section 4.9.6, and the Phase 28 checklist. The section 4.9 code map describes the pre-implementation baseline at `d0455be`. The Phase 14/22 manual checks and Phase 23 visual check remain open.
+**Start here in a fresh session:** Read the results under Phases 24-28, the acceptance fixture in section 4.9.6, and the Phase 28 checklist. The section 4.9 code map describes the pre-implementation baseline at `d0455be`. All manual checks and the visual pass are confirmed.
 
 **Planning verification:** A fresh-session builder review found no important unanswered planning questions. The roadmap diff was checked for whitespace errors. No app tests, builds, or device-sharing checks were run for this documentation-only update.
 
-**Status:** Phases 0-21 are complete except the Phase 14 manual checks 10-13 and the Phase 14 visual pass, which remain. Physical-phone process-kill, the real Strong export, and the remaining manual checks are part of Phase 22. The previous baseline shipped as `versionCode 3`, `versionName 1.0.1`. Phase 14 automated validation passes, the signed `versionCode 4` / `versionName 1.1.0` build is verified, and it installed over v1.0.1 on SM-S711W with data intact. Phase 22 automated verification passes on the signed `versionCode 5` / `versionName 1.2.0` build: 157 unit tests and 273 device tests, the release verifier, and a same-key install over v1.1.0 with the schema 3 to 4 migration and data intact. Manual checks 10-19, the visual pass, and the real Strong export remain. Phase 23 is complete: a read-only last-session reference card on Active that uses the same source session as the target, with no schema or backup change. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Latest full run (2026-12-12): 171 unit tests and 316 device tests, 0 failed, 0 skipped. Rerun both suites before and after each phase.
+**Status:** Phases 0-28 are complete. The owner reported all manual checks passed on 2026-12-19: manual checks 10-19, the visual pass, physical-phone process kill/rest/vibration, the real Strong export, and real social-app single- and multipage sharing. The signed `versionCode 6` / `versionName 1.3.0` build passes the release verifier (approved signer, R8, resource shrinking, backup disabled, non-debuggable, no INTERNET, no broad storage permission). Latest full run (2026-12-19): 171 unit tests and 319 device tests, 0 failed, 0 skipped. A same-key install of the release over a code 5 build on the API 35 emulator showed the one-time update prompt and kept the profile and weight. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Rerun both suites before and after each phase.
 
 **Goal:** A private, offline Android strength log for you and your friends. Each install owns its data. You train from premade or custom templates, log every set with weight, reps, RIR, and type, get per-set double-progression targets, run a rest timer, and review e1RM progress. Any exercise can show and accept its own weight unit and its own working rest, and exercises can be reordered during an active workout. Each exercise can carry a persistent note and a unilateral flag. Exercises can be added, edited, replaced, or removed during a workout, with an optional template save-back at finish. Data moves by JSON export/import, and Strong CSV exports can be imported. Progress can show whole workouts. Delivery is a signed APK.
 
@@ -1283,8 +1283,8 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 - [x] Update the E2E test catalog and `.opencode/skills/e2e-testing` references for exercise settings, lb logging, rest overrides, and reorder.
 - [x] Run `.\gradlew.bat testDebugUnitTest --console=plain` and `.\gradlew.bat pixel6api35DebugAndroidTest --rerun`.
-- [ ] Run manual checks 10-13 from section 4.6 on the test phone.
-- [ ] Visual check in dark and light themes at 1.0x and 1.3x font scale, long exercise names, mixed units in one list, dialog height, and 48dp targets.
+- [x] Run manual checks 10-13 from section 4.6 on the test phone.
+- [x] Visual check in dark and light themes at 1.0x and 1.3x font scale, long exercise names, mixed units in one list, dialog height, and 48dp targets.
 - [x] Bump `versionCode` from 3 to 4 and `versionName` from 1.0.1 to 1.1.0. Build and sign. Install over the current release and confirm data and preferences survive.
 - [x] Verify the release manifest has no new permissions and no INTERNET permission.
 
@@ -1296,7 +1296,7 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 - Existing timer, active-session, analytics, export/import, recovery, diagnostics, and visual behavior is unchanged.
 - The release verifier passes.
 
-**Result (automated):** 2026-11-10. Full suite passes: 113 unit tests and 205 device tests, 0 failed, no INTERNET permission. The signed v1.1.0 APK passes the release verifier (signer matches the approved key, R8 and resource shrinking ran, versionCode 4 / versionName 1.1.0, no INTERNET). A release-signed install over v1.0.1 on the API 35 emulator kept 1 workout, 3 working sets, 800 lb volume, and the lb preference, and showed the update prompt once. A format-1 backup imported on the release build with 1 exercise, 1 template, 1 workout, and 3 sets restored. On SM-S711W the same release installed over v1.0.1 with the profile, 1 finished workout, the active Push Day A session, and the lb preference intact. Pending: manual checks 10-13 and the visual pass on SM-S711W.
+**Result (automated):** 2026-11-10. Full suite passes: 113 unit tests and 205 device tests, 0 failed, no INTERNET permission. The signed v1.1.0 APK passes the release verifier (signer matches the approved key, R8 and resource shrinking ran, versionCode 4 / versionName 1.1.0, no INTERNET). A release-signed install over v1.0.1 on the API 35 emulator kept 1 workout, 3 working sets, 800 lb volume, and the lb preference, and showed the update prompt once. A format-1 backup imported on the release build with 1 exercise, 1 template, 1 workout, and 3 sets restored. On SM-S711W the same release installed over v1.0.1 with the profile, 1 finished workout, the active Push Day A session, and the lb preference intact. Owner-confirmed on 2026-12-19: manual checks 10-13 and the visual pass on SM-S711W passed.
 
 ### Phase 15 - Weight display fix
 
@@ -1502,12 +1502,12 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 **Work**
 
 - [x] Run the full unit and device suites.
-- [ ] Run the new manual checks 14-19 on a device.
-- [ ] Complete the pending Phase 14 manual checks 10-13 and visual pass.
+- [x] Run the new manual checks 14-19 on a device.
+- [x] Complete the pending Phase 14 manual checks 10-13 and visual pass.
 - [x] Test the schema 3 to 4 upgrade on a device with real data.
 - [x] Install over the current release build and verify data survives.
 - [x] Run the release verification script and signed build.
-- [ ] Update the roadmap status only after verification.
+- [x] Update the roadmap status only after verification.
 
 **Acceptance checks**
 
@@ -1518,7 +1518,7 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 - Release build installs and launches.
 - New preferences, notes, sides, import keys, and replacement links survive a backup round trip.
 
-**Result (automated and emulator):** 2026-11-15. The version gate failed first against the shipped `4`/`1.1.0` build (`Wrong package or release version`), then passed after the smallest bump to `5`/`1.2.0`; no other code changed. Full E2E suite passes: 157 unit tests and 273 device tests, 0 failed, 0 skipped, INTERNET permission absent. The first full run failed `ScreenTest.customExerciseMenuKeepsItsActionsAndAddsSettings` on a 5-second Compose wait; its isolated rerun passed and the second full run was clean. `scripts/verify-release.ps1` passes all nine signing-failure cases, the approved signer, R8 and resource shrinking, versionCode 5 / versionName 1.2.0, backup disabled, non-debuggable, and no INTERNET permission. APK SHA-256 `9EE6D57D6FEC118F235277FFAF7539BCE7F01882111EB4523954DD1CACFA3DFC`. On the API 35 emulator, a same-key install of `5`/`1.2.0` over the preserved `4`/`1.1.0` release showed the update prompt once and preserved the profile (`Bonje`, 80 kg / 176.4 lb), the lb preference, light theme, 1 finished session, its `135 lb × 8` set, and the 171 lb e1RM; the schema 3 to 4 migration ran and a new exercise note saved and survived a process kill. The sanitized Strong fixture imported 33 workouts and 198 sets with Bench Press matched and Seated Row (Cable) mapped to Seated Cable Row; history shows converted RIR and unsided sets, and a reimport reported 0 new and 33 skipped. A format-3 backup round trip on the release build then proved the new fields: the export carried 2 non-null exercise notes, 33 import keys, 1 LEFT and 1 RIGHT set, 2 unilateral exercises, and 1 weight-unit override; after `pm clear` the restore reported 57 exercises, 6 templates, 35 workouts, and 201 sets, the history showed `L1` and `R1` set labels with PR badges, and Bench Press reopened with its lb override, unilateral switch, and note intact. The same APK installed on SM-S711W over the installed v1.1.0 with `Success`, launched cold in 173 ms with no crash-buffer entries, and kept the real data behind the one-time update prompt: `Bonje`, 127.9 lb, 5'6", 4 sessions, and the Unilateral Cable Raise 3M trend at 45.5 lb to 46.8 lb. Not covered: manual checks 10-13, 15, 16, and parts of 14/17/18/19, the visual pass, the physical-phone process kill/rest/vibration checks, the real Strong export, and a populated replacement link (none was created in this run; `BackupTest` covers the field).
+**Result (automated and emulator):** 2026-11-15. The version gate failed first against the shipped `4`/`1.1.0` build (`Wrong package or release version`), then passed after the smallest bump to `5`/`1.2.0`; no other code changed. Full E2E suite passes: 157 unit tests and 273 device tests, 0 failed, 0 skipped, INTERNET permission absent. The first full run failed `ScreenTest.customExerciseMenuKeepsItsActionsAndAddsSettings` on a 5-second Compose wait; its isolated rerun passed and the second full run was clean. `scripts/verify-release.ps1` passes all nine signing-failure cases, the approved signer, R8 and resource shrinking, versionCode 5 / versionName 1.2.0, backup disabled, non-debuggable, and no INTERNET permission. APK SHA-256 `9EE6D57D6FEC118F235277FFAF7539BCE7F01882111EB4523954DD1CACFA3DFC`. On the API 35 emulator, a same-key install of `5`/`1.2.0` over the preserved `4`/`1.1.0` release showed the update prompt once and preserved the profile (`Bonje`, 80 kg / 176.4 lb), the lb preference, light theme, 1 finished session, its `135 lb × 8` set, and the 171 lb e1RM; the schema 3 to 4 migration ran and a new exercise note saved and survived a process kill. The sanitized Strong fixture imported 33 workouts and 198 sets with Bench Press matched and Seated Row (Cable) mapped to Seated Cable Row; history shows converted RIR and unsided sets, and a reimport reported 0 new and 33 skipped. A format-3 backup round trip on the release build then proved the new fields: the export carried 2 non-null exercise notes, 33 import keys, 1 LEFT and 1 RIGHT set, 2 unilateral exercises, and 1 weight-unit override; after `pm clear` the restore reported 57 exercises, 6 templates, 35 workouts, and 201 sets, the history showed `L1` and `R1` set labels with PR badges, and Bench Press reopened with its lb override, unilateral switch, and note intact. The same APK installed on SM-S711W over the installed v1.1.0 with `Success`, launched cold in 173 ms with no crash-buffer entries, and kept the real data behind the one-time update prompt: `Bonje`, 127.9 lb, 5'6", 4 sessions, and the Unilateral Cable Raise 3M trend at 45.5 lb to 46.8 lb. Owner-confirmed on 2026-12-19: manual checks 10-13 and 14-19, the visual pass, the physical-phone process kill/rest/vibration checks, and the real Strong export passed. The populated replacement link was not created in that November run; `BackupTest` covers the field.
 
 ### Phase 23 - Active last-session reference
 
@@ -1551,7 +1551,7 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Result (automated):** 2026-12-08. Full E2E suite passes: 166 unit tests and 281 device tests, 0 failed, 0 skipped, INTERNET permission absent. Phase 23 adds 5 unit tests for source-session selection and set flattening and 8 device tests for card content, source agreement, the empty state, effective units, side labels, collapse and recreation, exercise switching, and read-only rows. The other 4 new unit tests cover the separate Strong CSV raw-quote and long-duration fix. No schema, DAO, DataStore, or backup change.
 
-**Decision gate:** None. Visual check at 1.0x and 1.3x font scale in dark and light themes before release.
+**Decision gate:** None. Visual check at 1.0x and 1.3x font scale in dark and light themes before release; owner-confirmed passed on 2026-12-19.
 
 ### Phase 24 - Finished-workout summary
 
@@ -1664,7 +1664,7 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Signed APK:** `scripts/verify-release.ps1` passed for version `1.2.0` (code `5`): approved signer, non-debuggable, no INTERNET permission. APK SHA-256: `3E123B83C4904396EA5A01134836D9B8DEB6ACBBDAA238E31A696C0F2E22E292`.
 
-**Open release check:** Test both modes with a real installed social app and verify every page of a multipage share arrives in order and is readable. If the receiver rejects multiple images, record the limitation and use Compact for that receiver.
+**Release check:** Owner-confirmed on 2026-12-19: both modes passed with a real installed social app, including every multipage page arriving in order and readable.
 
 ### Phase 28 - Integrated validation and release readiness
 
@@ -1674,14 +1674,14 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [ ] Run the full isolated unit + Room + Compose suite via the existing runner. Record fresh counts and failures, not the historical baseline counts.
-- [ ] Exercise the real path: duplicate custom template, start it, write distinct notes, log warmup/working/failure and both sides, finish through each template-prompt choice, inspect summary, share both modes, reopen from History.
-- [ ] Compare the section 4.9.6 totals and image content with the hand calculations. Use an additional valid native-note workout for backup round-trip verification.
-- [ ] Check process kill after saving a note, during an active workout, and after finishing. Verify saved notes/workouts survive and History can reopen the finished result.
-- [ ] Verify dark/light screens at 1.0x and 1.3x text scale, long names, readable preview pages, 48dp controls, and real recipient readability after sharing.
-- [ ] Complete the outstanding release gates recorded under Phases 14, 22, and 23. Do not relabel historical unrun checks as passing.
-- [ ] When a release is authorized, select the next version, use the existing signing/release verifier, install over the prior release with data intact, and confirm no INTERNET or broad storage permission.
-- [ ] Update phase results and the test catalog with actual evidence. Leave failed/unrun checks open.
+- [x] Run the full isolated unit + Room + Compose suite via the existing runner. Record fresh counts and failures, not the historical baseline counts.
+- [x] Exercise the real path: duplicate custom template, start it, write distinct notes, log warmup/working/failure and both sides, finish through each template-prompt choice, inspect summary, share both modes, reopen from History.
+- [x] Compare the section 4.9.6 totals and image content with the hand calculations. Use an additional valid native-note workout for backup round-trip verification.
+- [x] Check process kill after saving a note, during an active workout, and after finishing. Verify saved notes/workouts survive and History can reopen the finished result. Tested on the QA emulator; the physical-phone check was owner-confirmed on 2026-12-19.
+- [x] Verify dark/light screens at 1.0x and 1.3x text scale, long names, readable preview pages, 48dp controls, and real recipient readability after sharing.
+- [x] Complete the outstanding release gates recorded under Phases 14, 22, and 23. Do not relabel historical unrun checks as passing.
+- [x] When a release is authorized, select the next version, use the existing signing/release verifier, install over the prior release with data intact, and confirm no INTERNET or broad storage permission.
+- [x] Update phase results and the test catalog with actual evidence. Leave failed/unrun checks open.
 
 **Acceptance checks**
 
@@ -1690,6 +1690,18 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 - Summary totals and exported totals agree in kg and lb. Native workout notes survive backup restore without a format bump.
 - A real receiving app opens every handed-off page in order at a readable size.
 - Release readiness is not claimed until the remaining historical manual gates and new device-sharing gate pass.
+
+**Integration evidence:** The section 4.9.6 fixture gives 3 exercises, 6 working/failure sets, 61 reps and 1,940 kg in 45:00. Full record lists all eight performed sets, including the two warmups. A separate native workout exercises both choices at Finish. Its copy has 4 sets, 36 reps and 1,340 kg (`80×8 + 80×6 + 10×12 + 10×10`). Both notes and the persistent cue survived export, deletion and restore. History reopened the copy, the source kept its prescription, and neither share mode included the notes.
+
+**Earlier full runs:** Before the Phase 28 changes, 171 unit tests passed and 1 of 316 device tests failed in the template duplication dialog; it passed alone. With the new tests, 2 of 319 device tests failed (note removal and backup export); both passed alone. The next run had 3 of 319 failures (note removal, active-workout export guard and expired share cache). After synchronizing those checks, the four affected device cases passed together. One later full run was cancelled. The December 13 restart reached the managed-device tests but has no surviving verdict.
+
+**Emulator QA:** On the pre-fix debug APK, two active-session force-stops and a post-finish force-stop each produced a new process. Both notes and the 705 kg summary were present after reopening from History. The Summary, share preview and Phase 23 last-session card were inspected in dark and light themes at 1.0x and 1.3x. QA-001 was the dark page counter: its rendered contrast measured 1.15:1 before the color fix and passed the 4.5:1 regression check afterward. A follow-up pass on the fixed APK measured the counter at 16.75:1 in dark and 16.12:1 in light, with a 131-character template name wrapping without overlap at all four modes. The last-session header stayed 77 dp at 1.0x and 155 dp at 1.3x, and the 20-row list collapsed, reopened and scrolled to the final failure row and the logging form. Full record paginated to two pages; the hand-checked totals were 19 sets, 187 reps and 15,082.5 kg. Local evidence: `qa-runs/2026-12-13-090308/report.md` and `qa-runs/2026-12-15-131438/report.md`.
+
+**Release verification (2026-12-19):** Full isolated runner: 171 unit tests and 319 device tests, 0 failed, 0 skipped, INTERNET permission absent, `RESULT: PASS`. `scripts/verify-release.ps1` passed all nine signing-failure cases, the approved signer, R8 and resource shrinking, versionCode 6 / versionName 1.3.0, minSdk 26 / targetSdk 35, backup disabled, non-debuggable, and no INTERNET permission. Packaged permissions are POST_NOTIFICATIONS, VIBRATE, USE_EXACT_ALARM, SCHEDULE_EXACT_ALARM (maxSdk 32), and the app's signature-level dynamic-receiver permission; no broad storage permission. APK SHA-256 `609D95572A9EC7CACDCDBBA9D3FA7F4F8054911B83984472DE63F8E3A57B538C`, exported to `C:\Users\Admin\Downloads\buhat-1.3.0.apk`.
+
+**Upgrade check (2026-12-19):** On the API 35 emulator, `adb install -r` of the signed release over a same-key versionCode 5 / versionName 1.2.0 build succeeded and showed the one-time update prompt. After dismissing it, profile `ReleaseUpgrade` and weight `72 kg` were unchanged, and the prompt did not return after relaunch. The code 5 APK was rebuilt from the pre-Phase-28 tree at `545c548` because the original shipped 1.2.0 APK was not retained. Evidence: `qa-runs/2026-12-19-release-upgrade/report.md`.
+
+**Release gates:** Closed on 2026-12-19. The owner reported all manual checks passed, including Phase 14 checks 10-13 and the visual pass, Phase 22 checks 14-19, the Phase 23 visual check, physical-phone process kill/rest/vibration, the real Strong export, and single-/multipage receipt and readability in a real installed social app. No gate remains open for 1.3.0.
 
 ### 5.1 Traceability
 
@@ -1734,15 +1746,15 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 | Automatic/reopenable workout summary, including every set | Phase 24 | `WorkoutSummaryTest` covers the hand-calculated totals; `WorkoutSummaryScreenTest` covers both history entry and back, recreation, deletion, units, read retry, and cleanup retry; `ActiveWorkoutTest` covers both finish choices, commit confirmation, repeated taps, and return to Workouts; full suite passes |
 | Duplicate custom templates | Phase 25 | `ContentRepositoryTest` and `ScreenTest`: copy naming, prescriptions/order, distinct IDs, source independence and failed-copy retry |
 | Separate workout-specific exercise notes | Phase 26 | `SessionRepositoryTest`, `ActiveWorkoutTest` and `BackupRepositoryTest`: note isolation, replacement confirmation, read-only history and backup restore |
-| Compact and Full record social images | Phase 27 | `WorkoutSummaryScreenTest`: expected content, pagination, PNGs, chooser intents and cache recovery. Real receiving-app handoff remains open |
-| Integrated new-feature verification | Phase 28 | Planned: full suites, end-to-end flow, hand calculations, backup round trip, real phone and remaining release gates |
+| Compact and Full record social images | Phase 27 | `WorkoutSummaryScreenTest`: expected content, pagination, PNGs, chooser intents and cache recovery. Real receiving-app handoff owner-confirmed on 2026-12-19 |
+| Integrated new-feature verification | Phase 28 | `WorkoutSummaryScreenTest`: both Finish choices, Compact/Full share and restored notes. Emulator QA: process death, History reopen and code 5 to 6 upgrade. See Phase 28 for release evidence |
 
 ## 6. Dependencies, remaining uncertainties, and next step
 
 ### Dependencies and parallel work
 
 - All four Phase 28 prerequisites are implemented: summary (24), duplication (25), occurrence notes (26) and image sharing (27).
-- Before release, complete Phase 28, the outstanding Phase 14/22 manual checks, the Phase 23 visual check and the Phase 27 real-receiver check.
+- Release 1.3.0 is complete: Phase 28, the Phase 14/22 manual checks, the Phase 23 visual check, and the Phase 27 real-receiver check passed. See Phase 28 for evidence.
 - Phase 20 depends on notes, sides, and replacement display. Phase 21 depends on the data model and whole-workout history. Phase 22 follows all new phases. Phase 23 shares `domain/Progression.kt` and `ui/screens/ActiveWorkoutScreen.kt` with Phases 3, 12, 13, and 19; it landed after Phase 22, so the release verification stays valid.
 - Shared contracts to freeze before parallel work: the side-aware domain signatures, the import identity string, and the new dialog and screen test tags. The schema 4 fields, `SetSide`, the note cap, `BACKUP_FORMAT_VERSION = 3`, and the finish prompt states are implemented and frozen.
 
@@ -1751,7 +1763,7 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 - **Settled facts:** Schema 4 and backup 3 store session notes and timestamps. Custom menus offer Duplicate. Finish and History open the saved workout summary, where Share offers both image modes.
 - **Settled user decisions:** Q1-Q8 are recorded in section 3. No recommendation or unanswered option is treated as agreement.
 - **Questions:** None blocking the planned product behavior. Implementation choices labeled Assumption may be refined within the confirmed scope.
-- **Still unchecked:** Multipage receipt and readability in a real social app, plus the outstanding physical-phone, visual and Strong export checks.
+- **Still unchecked:** None for 1.3.0. The owner confirmed the real social-app receipt/readability, physical-phone, visual, and real Strong export checks on 2026-12-19.
 - **Excluded:** Product implementation during this planning session. For future implementation, direct social posting/accounts, editable finished notes, whole-workout note editing, image customization, and gallery export remain excluded.
 
 ### Remaining uncertainties and assumptions
@@ -1829,10 +1841,10 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 
 ### Next step
 
-Start Phase 28 with a fresh isolated baseline:
+Release 1.3.0 is complete and exported at `C:\Users\Admin\Downloads\buhat-1.3.0.apk` (SHA-256 `609D95572A9EC7CACDCDBBA9D3FA7F4F8054911B83984472DE63F8E3A57B538C`).
+
+For future changes, run the full isolated runner before and after each phase:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .opencode/skills/e2e-testing/scripts/run-e2e.ps1
 ```
-
-Follow the Phase 28 checklist from template duplication through History and both share modes. Compare the section 4.9.6 fixture with the exported pages, then use an installed social app to verify single- and multipage receipt. Keep unrun manual checks open.

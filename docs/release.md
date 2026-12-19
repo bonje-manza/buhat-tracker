@@ -18,7 +18,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-release.ps1 -
 
 This runs signing-failure checks and builds/verifies the optimized APK. Output: `app/build/outputs/apk/release/app-release.apk`. Build/check logs: `app/build/release-check/`. The terminal prints the APK hash and signer certificate fingerprint. The verifier compares the APK signer against the approved fingerprint recorded below, so a wrong or stale keystore fails.
 
-The distribution version is versionCode **5**, versionName **1.2.0**. Share the APK only after the acceptance checks below pass.
+The distribution version is versionCode **6**, versionName **1.3.0**. Share the APK only after the acceptance checks below pass.
 
 ## Backups and updates
 
@@ -32,7 +32,7 @@ The debug key is different from the release key. Moving from a debug install to 
 
 ## Acceptance evidence
 
-Automated checks below last passed on 2026-11-06: unit 74 tests, device 124 tests, 0 failed. Physical and owner-confirmed checks were confirmed on 2026-11-06.
+Automated checks last passed on 2026-12-19: unit 171 tests, device 319 tests, 0 failed. The owner confirmed the manual and visual checks on 2026-12-19. Earlier release evidence is retained below.
 
 - [x] Full unit, Room, and Compose suite. Record counts and terminal output.
 - [x] Debug/release lint and unit build checks.
@@ -87,4 +87,13 @@ Automated checks below last passed on 2026-11-06: unit 74 tests, device 124 test
 - 2026-11-15 Strong sanitized fixture import on the release build: 33 workouts and 198 sets; Bench Press auto-matched, Seated Row (Cable) mapped to Seated Cable Row; history shows converted RIR and unsided sets; reimport reported 0 new and 33 skipped.
 - 2026-11-15 format-3 backup round trip on the release build: `pm clear` then import restored 57 exercises, 6 templates, 35 workouts, and 201 sets, matching the export preview exactly. The export carried 2 notes, 33 import keys, 1 LEFT and 1 RIGHT set, 2 unilateral exercises, and 1 weight-unit override; after restore the history showed `L1`/`R1` labels with PR badges and Bench Press kept its lb override, unilateral switch, and note.
 - 2026-11-16 release-signed install on SM-S711W over the installed v1.1.0: `Success`, versionCode 5 / versionName 1.2.0, cold launch in 173 ms, no crash-buffer entries, and the one-time update prompt. Behind it the Home screen showed the real data intact: profile `Bonje`, 127.9 lb, 5'6", 4 sessions, and the Unilateral Cable Raise 3M trend at 45.5 lb to 46.8 lb.
-- Pending: manual checks 10-13, 15, 16, the remaining parts of 14/17/18/19, the visual pass, physical-phone process-kill/rest/vibration checks, and the real Strong export.
+- At 1.2.0: manual checks 10-13, 15, 16, the remaining parts of 14/17/18/19, the visual pass, physical-phone process-kill/rest/vibration checks, and the real Strong export were pending. Owner-confirmed on 2026-12-19; see 1.3.0 results.
+
+### 1.3.0 results
+
+- 2026-12-19 E2E runner: unit 171 tests / 0 failed / 0 skipped, device 319 tests / 0 failed / 0 skipped, INTERNET permission absent, `RESULT: PASS`.
+- 2026-12-19 `scripts/verify-release.ps1`: all nine signing-failure cases pass, signer matches `0AE9F79BB9726BABB4EF39C926483721CC2AE49ECA633CABFE5F3574B9F51BAC`, R8 and resource shrinking ran, `aapt` reports versionCode 6 / versionName 1.3.0 / minSdk 26 / targetSdk 35 / non-debuggable, backup disabled, and no INTERNET permission. Packaged permissions are POST_NOTIFICATIONS, VIBRATE, USE_EXACT_ALARM, SCHEDULE_EXACT_ALARM (maxSdk 32), and the app's signature-level dynamic-receiver permission; no broad storage permission. `RESULT: PASS`, APK SHA-256 `609D95572A9EC7CACDCDBBA9D3FA7F4F8054911B83984472DE63F8E3A57B538C`.
+- 2026-12-19 exported signed APK: `C:\Users\Admin\Downloads\buhat-1.3.0.apk` (SHA-256 `609D95572A9EC7CACDCDBBA9D3FA7F4F8054911B83984472DE63F8E3A57B538C`).
+- 2026-12-19 release-signed install over a same-key versionCode 5 / versionName 1.2.0 build on the API 35 emulator: `adb install -r` succeeded, the one-time update prompt appeared, and profile `ReleaseUpgrade` with weight `72 kg` survived; the prompt did not reappear after relaunch. The code 5 APK was rebuilt from the pre-Phase-28 tree at `545c548` because the original shipped 1.2.0 APK was not retained. Evidence: `qa-runs/2026-12-19-release-upgrade/report.md`.
+- 2026-12-19 owner-confirmed manual checks: Phase 14 checks 10-13 and the visual pass, Phase 22 checks 14-19, the Phase 23 visual check, physical-phone process kill/rest/vibration, the real Strong export, and single-/multipage receipt and readability in a real installed social app all passed.
+- Pending: none.

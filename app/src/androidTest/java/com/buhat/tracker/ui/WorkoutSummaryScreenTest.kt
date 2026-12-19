@@ -16,20 +16,25 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.buhat.tracker.BuhatApplication
@@ -45,6 +50,7 @@ import com.buhat.tracker.data.local.WorkoutSession
 import com.buhat.tracker.data.local.WorkoutStatus
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
+import com.buhat.tracker.domain.TemplateExerciseDraft
 import com.buhat.tracker.domain.WeightUnit
 import com.buhat.tracker.timer.RestTimer
 import com.buhat.tracker.ui.screens.WorkoutSummaryScreen
@@ -220,6 +226,9 @@ class WorkoutSummaryScreenTest {
         } finally {
             instrumentation.removeMonitor(monitor)
         }
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("share-send") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
         val target = requireNotNull(chooser!!.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
         assertEquals(expectedAction, target.action)
         assertEquals("image/png", target.type)
@@ -243,6 +252,24 @@ class WorkoutSummaryScreenTest {
             assertEquals(1350, bounds.outHeight)
         }
         return streams
+    }
+
+    @Test fun sharePageCounterStaysReadableInDarkTheme() {
+        val id = seedSummaryFixture()
+        openHistorySummary(id)
+        compose.onNodeWithTag("summary-share").performClick()
+        awaitTag("share-page")
+        val pixels = compose.onNodeWithText("Page 1 of 1").captureToImage().toPixelMap()
+        var darkest = 1f
+        var lightest = 0f
+        for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
+            val value = pixels[x, y].luminance()
+            darkest = minOf(darkest, value)
+            lightest = maxOf(lightest, value)
+        }
+        // WCAG AA: the label and its background must differ by at least 4.5:1.
+        val contrast = (lightest + 0.05f) / (darkest + 0.05f)
+        assertTrue("Page counter contrast was $contrast", contrast >= 4.5f)
     }
 
     @Test fun savedWorkoutSharesOnlyPerformedExercisesAndFullAddsTheirSets() {
@@ -284,6 +311,132 @@ class WorkoutSummaryScreenTest {
         runBlocking { container.repository.deleteFinishedSession(id) }
         awaitTag("summary-missing")
         compose.onNodeWithTag("share-page").assertDoesNotExist()
+    }
+
+    @Test fun copiedWorkoutSurvivesShareAndRestoreWithWorkoutOnlyEdits() =
+        finishAndRestoreCopy(updateTemplate = false)
+
+    @Test fun copiedWorkoutSurvivesShareAndRestoreWithTemplateUpdates() =
+        finishAndRestoreCopy(updateTemplate = true)
+
+    private fun finishAndRestoreCopy(updateTemplate: Boolean) {
+        val repo = container.repository
+        val source = "Phase 28 custom block"
+        val copy = "$source (copy)"
+        val bench = seededId("exercise", "Bench Press")
+        val cable = seededId("exercise", "Cable Fly")
+        val sourceId = runBlocking {
+            container.settingsStore.update { it.copy(restWorkingSeconds = 0, restFailureSeconds = 0, restWarmupSeconds = 0) }
+            repo.saveExercisePreferences(cable, null, null, "Cable cue", true)
+            val rows = listOf(bench, cable).map { TemplateExerciseDraft(it, workingSets = 2, repMin = 6, repMax = 12) }
+            repo.saveTemplate(null, source, rows)
+        }
+        fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+        fun selectExercise(name: String) {
+            compose.onNodeWithTag("screen-Active")
+                .performScrollToNode(hasTestTag("exercise-chip-$name"))
+            tap("exercise-chip-$name")
+        }
+        fun writeNote(note: String) {
+            awaitTag("edit-workout-note")
+            compose.onNodeWithTag("edit-workout-note").performScrollTo().performClick()
+            compose.onNodeWithTag("workout-note-input").performTextReplacement(note)
+            compose.onNodeWithTag("save-workout-note").performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasTestTag("workout-note-input")).fetchSemanticsNodes().isEmpty()
+            }
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(note)).fetchSemanticsNodes().isNotEmpty() }
+        }
+        fun log(type: String, kg: String, reps: String, row: Int) {
+            tap("segmented-$type")
+            compose.onNodeWithTag("weight-input").performScrollTo().performTextReplacement(kg)
+            compose.onNodeWithTag("reps-input").performScrollTo().performTextReplacement(reps)
+            tap("log-set")
+            awaitTag("set-row-$row")
+        }
+
+        compose.onNodeWithTag("tab-Workouts").performClick()
+        awaitTag("template-menu-$source")
+        tap("segmented-My templates")
+        tap("template-menu-$source")
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Duplicate template")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Duplicate template").performClick()
+        awaitTag("start-workout-$copy")
+        tap("start-workout-$copy")
+        awaitTag("weight-input")
+        val session = runBlocking { repo.activeSession().first()!! }
+        writeNote("Bench note only")
+        selectExercise("Cable Fly")
+        compose.onNodeWithTag("exercise-chip-Cable Fly").assertIsSelected()
+        awaitTag("segmented-Left")
+        writeNote("Cable note only")
+        selectExercise("Bench Press")
+        log("Warmup", "40", "10", 1)
+        log("Working", "80", "8", 2)
+        log("Failure", "80", "6", 3)
+        selectExercise("Cable Fly")
+        compose.onNodeWithTag("exercise-chip-Cable Fly").assertIsSelected()
+        awaitTag("segmented-Left")
+        tap("segmented-Left")
+        log("Working", "10", "12", 1)
+        compose.onNodeWithTag("segmented-Right").assertIsSelected()
+        log("Working", "10", "10", 2)
+        tap("edit-session-exercise")
+        compose.onNodeWithTag("session-sets").performTextReplacement("4")
+        compose.onNodeWithTag("save-session-exercise").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("save-session-exercise")).fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(4, runBlocking {
+            repo.sessionExercises(session.id).first().single { it.exerciseId == cable }.workingSets
+        })
+        tap("active-menu")
+        compose.onNodeWithText("Finish workout").performClick()
+        awaitTag("finish-prompt")
+        compose.onNodeWithTag(if (updateTemplate) "finish-update-template" else "finish-this-workout-only").performClick()
+        awaitTag("summary-name")
+        compose.onNodeWithTag("summary-name").assertTextEquals(copy)
+        // 80×8 + 80×6 + 10×12 + 10×10 = 1,340 kg. The warmup is a record only.
+        summaryItem("summary-volume-value").assertTextEquals("1340 kg")
+        compose.onNodeWithTag("summary-share").performClick()
+        for (full in listOf(false, true)) {
+            if (full) tap("segmented-Full record")
+            awaitTag("share-page")
+            val page = compose.onNodeWithTag("share-page").fetchSemanticsNode()
+                .config[SemanticsProperties.ContentDescription].single()
+            for (text in listOf(copy, "2 exercises", "4 sets", "36 reps", "1340 kg", "Bench Press", "Cable Fly")) {
+                assertTrue("Missing $text", text in page)
+            }
+            for (privateText in listOf("Bench note only", "Cable note only", "Cable cue")) assertFalse(privateText in page)
+            val sets = page.lines().filter { "×" in it }.map { it.substringBefore("  RIR") }
+            assertEquals(if (full) listOf("Warmup  40 kg × 10", "Working  80 kg × 8", "Failure  80 kg × 6",
+                "L1  Working  10 kg × 12", "R1  Working  10 kg × 10") else emptyList<String>(), sets)
+            shareStreams(Intent.ACTION_SEND)
+        }
+        compose.onNodeWithTag("back").performClick()
+        awaitTag("screen-WorkoutSummary")
+        compose.onNodeWithTag("back").performClick()
+        awaitTag("screen-Workouts")
+        runBlocking {
+            val finished = requireNotNull(repo.finishedWorkout(session.id).first())
+            val prescriptions = repo.sessionExercises(session.id).first()
+            assertEquals(listOf("Bench note only", "Cable note only"), finished.exercises.map { it.note })
+            assertEquals(4, prescriptions.single { it.exerciseId == cable }.workingSets)
+            val backup = repo.exportBackup()
+            repo.deleteFinishedSession(session.id)
+            repo.deleteTemplate(session.templateIdSnapshot)
+            repo.importBackup(backup)
+            assertEquals(source, repo.template(sourceId)!!.name)
+            assertEquals(2, repo.loadTemplateDraft(sourceId)!!.exercises.last().workingSets)
+            assertEquals(if (updateTemplate) 4 else 2, repo.loadTemplateDraft(session.templateIdSnapshot)!!.exercises.last().workingSets)
+            assertEquals("Cable cue", repo.exercise(cable)!!.note)
+            assertEquals(finished, repo.finishedWorkout(session.id).first())
+            assertEquals(prescriptions, repo.sessionExercises(session.id).first())
+        }
+        openHistorySummary(session.id)
+        compose.onNodeWithTag("summary-name").assertTextEquals(copy)
+        summaryItem("summary-volume-value").assertTextEquals("1340 kg")
+        compose.onNodeWithTag("screen-WorkoutSummary").performScrollToNode(hasText("Cable note only"))
     }
 
     @Test fun longCompactAndFullRecordsShareEveryPreviewPageInOrder() {
@@ -351,6 +504,7 @@ class WorkoutSummaryScreenTest {
         try {
             compose.onNodeWithTag("segmented-Full record").performClick()
             awaitTag("share-page")
+            compose.waitUntil(5_000) { !expired.exists() }
             assertFalse("Starting a new export should prune expired files even if the chooser is cancelled", expired.exists())
             context.contentResolver.openInputStream(compact)!!.use { assertTrue(it.read() != -1) }
             val description = compose.onNodeWithTag("share-page").fetchSemanticsNode()
@@ -457,6 +611,16 @@ class WorkoutSummaryScreenTest {
         summaryItem("summary-set-set-bench-later").assertTextContains("132.3 lb × 10", substring = true)
         runBlocking { container.settingsStore.update { it.copy(unit = WeightUnit.LB) } }
         summaryItem("summary-volume-value").assertTextEquals("4277 lb")
+        compose.onNodeWithTag("summary-share").performClick()
+        for (mode in listOf("Compact", "Full record")) {
+            compose.onNodeWithTag("segmented-$mode").performClick()
+            awaitTag("share-page")
+            val page = compose.onNodeWithTag("share-page").fetchSemanticsNode()
+                .config[SemanticsProperties.ContentDescription].single()
+            assertTrue("Expected 4,277 lb in $mode", "4277 lb volume" in page)
+            if (mode == "Compact") assertFalse(page.contains("×"))
+            else assertTrue("Expected the converted Bench set in Full record", "Working  176.4 lb × 8" in page)
+        }
         assertEquals(80.0, runBlocking { container.database.dao().setById("set-bench-working")!!.weightKg }, 0.0)
     }
 

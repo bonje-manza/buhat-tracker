@@ -999,7 +999,7 @@ class ActiveWorkoutTest {
         awaitText("Left shoulder sore")
 
         compose.onNodeWithTag("remove-session-exercise").performScrollTo().performClick()
-        compose.onNodeWithText("Remove exercise and workout note?").assertExists()
+        awaitText("Remove exercise and workout note?")
         compose.onNodeWithText("Cancel").performClick()
         fun pickReplacement() {
             compose.onNodeWithTag("replace-session-exercise").performScrollTo().performClick()
@@ -1029,7 +1029,7 @@ class ActiveWorkoutTest {
         awaitText("Left shoulder sore")
 
         compose.onNodeWithTag("remove-session-exercise").performScrollTo().performClick()
-        compose.onNodeWithText("Remove exercise and workout note?").assertExists()
+        awaitText("Remove exercise and workout note?")
         compose.onNodeWithTag("confirm-note-removal").performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasTestTag("exercise-chip-Bench Press")).fetchSemanticsNodes().isEmpty()

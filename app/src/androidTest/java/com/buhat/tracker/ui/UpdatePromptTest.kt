@@ -2,17 +2,21 @@ package com.buhat.tracker.ui
 
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.buhat.tracker.BuildConfig
 import com.buhat.tracker.BuhatApplication
 import com.buhat.tracker.MainActivity
 import com.buhat.tracker.data.seededId
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -75,12 +79,29 @@ class UpdatePromptTest {
     fun activeWorkoutDisablesExport() {
         compose.waitForIdle()
         runBlocking {
-            container.settingsStore.acknowledgeVersion(BuildConfig.VERSION_CODE - 1)
             container.repository.startSession(seededId("template", "Push Day A"))
+            // Keep Room's first active-session result pending while the update dialog opens.
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            launch(Dispatchers.IO) {
+                container.database.withTransaction {
+                    entered.complete(Unit)
+                    release.await()
+                }
+            }
+            try {
+                entered.await()
+                container.settingsStore.acknowledgeVersion(BuildConfig.VERSION_CODE - 1)
+                awaitTag("update-prompt")
+                compose.onNodeWithTag("update-export").assertIsNotEnabled()
+            } finally {
+                release.complete(Unit)
+            }
         }
-
-        awaitTag("update-prompt")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Finish or discard the workout first", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithTag("update-export").assertIsNotEnabled()
-        compose.onNodeWithText("Finish or discard the workout first", substring = true).assertExists()
     }
 }

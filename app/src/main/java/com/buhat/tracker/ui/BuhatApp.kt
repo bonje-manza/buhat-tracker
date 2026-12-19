@@ -57,6 +57,7 @@ import com.buhat.tracker.ui.screens.TemplateEditorScreen
 import com.buhat.tracker.ui.screens.WorkoutsScreen
 import com.buhat.tracker.ui.screens.WorkoutSummaryScreen
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 enum class BuhatTab(val label: String) {
@@ -304,8 +305,10 @@ private fun UpdatePromptDialog(
     onAcknowledge: () -> Unit,
     launcher: () -> Unit,
 ) {
-    val active by remember(repository) { repository.activeSession() }.collectAsState(initial = null)
-    val hasActive = active != null
+    // Treat the session as active until Room answers, so Export cannot open during the read.
+    val hasActive by remember(repository) {
+        repository.activeSession().map { it != null }
+    }.collectAsState(initial = true)
     AlertDialog(
         onDismissRequest = {},
         modifier = Modifier.testTag("update-prompt"),

@@ -105,13 +105,13 @@ internal fun WorkoutSharePreview(
                         Text(message, color = MaterialTheme.colorScheme.error)
                         TextButton(onClick = { attempt++ }, modifier = Modifier.testTag("share-retry")) { Text("Retry") }
                     }
-                    page == null || bitmap == null -> Text("Preparing preview…")
+                    page == null || bitmap == null -> Text("Preparing preview…", color = MaterialTheme.colorScheme.onBackground)
                     else -> {
                         Image(bitmap, page.description, Modifier.fillMaxWidth().aspectRatio(4f / 5f).testTag("share-page"))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (pages.size > 1) TextButton(enabled = index > 0, onClick = { index-- },
                                 modifier = Modifier.testTag("share-previous")) { Text("Previous") }
-                            Text("Page ${index + 1} of ${pages.size}")
+                            Text("Page ${index + 1} of ${pages.size}", color = MaterialTheme.colorScheme.onBackground)
                             if (pages.size > 1) TextButton(enabled = index < pages.lastIndex, onClick = { index++ },
                                 modifier = Modifier.testTag("share-next")) { Text("Next") }
                         }
