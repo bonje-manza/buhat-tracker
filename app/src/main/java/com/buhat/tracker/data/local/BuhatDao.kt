@@ -25,6 +25,9 @@ interface BuhatDao {
     suspend fun insertTemplateExercises(templateExercises: List<TemplateExercise>): List<Long>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertGyms(gyms: List<Gym>): List<Long>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSessions(sessions: List<WorkoutSession>): List<Long>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -356,6 +359,9 @@ interface BuhatDao {
     @Query("SELECT * FROM WorkoutSession ORDER BY startedAt, id")
     suspend fun allSessions(): List<WorkoutSession>
 
+    @Query("SELECT * FROM Gym ORDER BY id")
+    suspend fun allGyms(): List<Gym>
+
     @Query("SELECT importKey FROM WorkoutSession WHERE importKey IS NOT NULL")
     suspend fun importKeys(): List<String>
 
@@ -373,6 +379,9 @@ interface BuhatDao {
 
     @Query("DELETE FROM WorkoutSession")
     suspend fun deleteAllSessions()
+
+    @Query("DELETE FROM Gym")
+    suspend fun deleteAllGyms()
 
     @Query("DELETE FROM TemplateExercise")
     suspend fun deleteAllTemplateExercises()

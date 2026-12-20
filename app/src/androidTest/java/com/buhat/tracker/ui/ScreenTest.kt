@@ -2,7 +2,11 @@ package com.buhat.tracker.ui
 
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -36,6 +40,7 @@ import com.buhat.tracker.BuhatApplication
 import com.buhat.tracker.MainActivity
 import com.buhat.tracker.data.seededId
 import com.buhat.tracker.domain.TemplateExerciseDraft
+import com.buhat.tracker.ui.screens.ProfileEditorScreen
 import com.buhat.tracker.ui.theme.BuhatTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -623,6 +628,65 @@ class ScreenTest {
     }
 
     @Test
+    fun profileFieldsRemainReachableAfterValidationInAShortWindow() {
+        val container = ApplicationProvider.getApplicationContext<BuhatApplication>().container
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                BuhatTheme {
+                    // Simulate the space left above the keyboard in landscape.
+                    Box(Modifier.requiredHeight(150.dp).consumeWindowInsets(WindowInsets.safeDrawing)) {
+                        ProfileEditorScreen(container.profileStore, container.settingsStore, onBack = {})
+                    }
+                }
+            }
+        }
+        awaitTag("profile-age")
+        type("profile-age", "150")
+        compose.onNodeWithTag("save-profile").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("Enter an age from 1 to 120.").assertIsDisplayed()
+        compose.onNodeWithTag("profile-age").performScrollTo().assertIsDisplayed()
+        type("profile-age", "30")
+        compose.onNodeWithTag("profile-level-Advanced").performScrollTo().assertIsDisplayed().performClick()
+    }
+
+    @Test
+    fun trainingLevelCanBeSetChangedAndClearedWithoutLosingProfile() {
+        fun openProfile() {
+            awaitTag("profile-card")
+            compose.onNodeWithTag("profile-card").performClick()
+            awaitTag("profile-name")
+        }
+        fun level(label: String) = compose.onNodeWithTag("profile-level-$label").performScrollTo()
+        fun save() {
+            compose.onNodeWithTag("save-profile").performScrollTo().assertIsDisplayed().performClick()
+            awaitText("profile-card-name", "Alex")
+        }
+
+        openProfile()
+        type("profile-name", "Alex")
+        type("profile-weight", "72")
+        level("Not set").assertIsSelected()
+        level("Beginner").assertHeightIsAtLeast(48.dp).performClick()
+        compose.activityRule.scenario.recreate()
+        awaitTag("profile-name")
+        level("Beginner").assertIsSelected()
+        save()
+
+        openProfile()
+        level("Beginner").assertIsSelected()
+        level("Intermediate").performClick()
+        save()
+        compose.activityRule.scenario.recreate()
+        openProfile()
+        level("Intermediate").assertIsSelected()
+        level("Not set").performClick()
+        save()
+        openProfile()
+        level("Not set").assertIsSelected()
+        compose.onNodeWithTag("profile-weight").assertTextContains("72")
+    }
+
+    @Test
     fun profileEditsPersistAndSettingsOpens() {
         awaitTag("profile-card")
         compose.onNodeWithTag("profile-card").performClick()
@@ -632,7 +696,7 @@ class ScreenTest {
         type("profile-age", "30")
         type("profile-weight", "72")
         type("profile-height", "178")
-        compose.onNodeWithTag("save-profile").performClick()
+        compose.onNodeWithTag("save-profile").performScrollTo().performClick()
 
         awaitText("profile-card-name", "Alex")
         compose.onNodeWithText("72 kg", useUnmergedTree = true).assertExists()

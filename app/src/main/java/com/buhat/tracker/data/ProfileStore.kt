@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.buhat.tracker.domain.TrainingLevel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -16,11 +17,9 @@ data class Profile(
     val age: Int?,
     val weightKg: Double?,
     val heightCm: Int?,
+    val trainingLevel: TrainingLevel? = null,
 )
 
-/**
- * Defaults when no value is saved: name, gender, age, weight, height all empty.
- */
 class ProfileStore(private val dataStore: DataStore<Preferences>) {
 
     val profile = dataStore.data.map { prefs ->
@@ -30,6 +29,7 @@ class ProfileStore(private val dataStore: DataStore<Preferences>) {
             age = prefs[AGE],
             weightKg = prefs[WEIGHT_KG],
             heightCm = prefs[HEIGHT_CM],
+            trainingLevel = prefs[TRAINING_LEVEL]?.let(TrainingLevel::valueOf),
         )
     }
 
@@ -40,6 +40,7 @@ class ProfileStore(private val dataStore: DataStore<Preferences>) {
             profile.age?.let { prefs[AGE] = it } ?: prefs.remove(AGE)
             profile.weightKg?.let { prefs[WEIGHT_KG] = it } ?: prefs.remove(WEIGHT_KG)
             profile.heightCm?.let { prefs[HEIGHT_CM] = it } ?: prefs.remove(HEIGHT_CM)
+            profile.trainingLevel?.let { prefs[TRAINING_LEVEL] = it.name } ?: prefs.remove(TRAINING_LEVEL)
         }
     }
 
@@ -49,5 +50,6 @@ class ProfileStore(private val dataStore: DataStore<Preferences>) {
         val AGE = intPreferencesKey("profile_age")
         val WEIGHT_KG = doublePreferencesKey("profile_weight_kg")
         val HEIGHT_CM = intPreferencesKey("profile_height_cm")
+        val TRAINING_LEVEL = stringPreferencesKey("profile_training_level")
     }
 }

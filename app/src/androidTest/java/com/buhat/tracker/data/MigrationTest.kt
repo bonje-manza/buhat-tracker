@@ -4,8 +4,11 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.buhat.tracker.AppContainer
 import com.buhat.tracker.data.local.BuhatDatabase
+import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -206,6 +209,78 @@ class MigrationTest {
             assertTrue(indexes.contains("index_SessionExercise_exerciseId_sessionId"))
             assertTrue(indexes.contains("index_WorkoutSession_status_finishedAt"))
             assertTrue(indexes.containsAll(V1_INDEX_NAMES))
+        }
+    }
+
+    @Test
+    fun migrate4To5KeepsSessionsAndDefaultsGym() {
+        val name = newDatabaseName()
+        val before = helper.createDatabase(name, 4).use { db ->
+            db.execSQL("INSERT INTO Exercise VALUES ('e', 'Row', 'row', 'Back', 'Cable', 1, NULL, 1, 'LB', 180, 'Brace', 1)")
+            db.execSQL("INSERT INTO Template VALUES ('t', 'Pull', 'pull', 0, 2, 3, NULL)")
+            db.execSQL("INSERT INTO TemplateExercise VALUES ('te', 't', 'e', 1, 3, 6, 10, 2)")
+            db.execSQL(
+                """INSERT INTO WorkoutSession VALUES
+                    ('active', 't', 'Pull', 50, NULL, 'ACTIVE', NULL, NULL, 1),
+                    ('done', 't', 'Pull', 30, 40, 'FINISHED', NULL, NULL, 0),
+                    ('strong', 'strong-import', 'Pull', 10, 20, 'FINISHED', 'Heavy', 'strong:pull', 0)""",
+            )
+            db.execSQL(
+                """INSERT INTO SessionExercise
+                    SELECT 'se-' || id, id, 'e', 'Row', 1, 3, 6, 10, 2, 'Paused', NULL FROM WorkoutSession""",
+            )
+            db.execSQL(
+                """INSERT INTO LoggedSet
+                    SELECT 'set-' || id, 'se-' || id, 'WORKING', 1, 42.5, 8, 2, startedAt + 5,
+                        CASE WHEN importKey IS NULL THEN 'LEFT' END FROM WorkoutSession""",
+            )
+            db.legacyRows() to db.indexNames()
+        }
+
+        withUpgradedDatabase(name) { db ->
+            assertEquals(before.first, db.legacyRows())
+            assertTrue(db.indexNames().containsAll(before.second))
+            assertEquals(3, db.count("WorkoutSession WHERE gymId IS NULL"))
+            assertEquals(0, db.count("Gym"))
+            assertEquals(0, db.count("PendingWarmup"))
+        }
+    }
+
+    private fun SupportSQLiteDatabase.legacyRows() =
+        listOf("Exercise", "Template", "TemplateExercise", "WorkoutSession", "SessionExercise", "LoggedSet")
+            .associateWith { table ->
+                query("SELECT * FROM $table ORDER BY id").use { cursor ->
+                    val columns = cursor.columnNames.indices.filter { cursor.getColumnName(it) != "gymId" }
+                    buildList { while (cursor.moveToNext()) add(columns.map { cursor.getString(it) }) }
+                }
+            }
+
+    @Test
+    fun migrate1To5RunsTheWholeChain() {
+        val name = newDatabaseName()
+        helper.createDatabase(name, 1).use { db ->
+            db.execSQL("INSERT INTO WorkoutSession VALUES ('s', 't', 'Pull', 10, 20, 'FINISHED')")
+        }
+        withUpgradedDatabase(name) { db ->
+            assertEquals(1, db.count("WorkoutSession WHERE id = 's' AND finishedAt = 20 AND gymId IS NULL"))
+            assertTrue(db.indexNames().containsAll(V1_INDEX_NAMES + "index_WorkoutSession_importKey"))
+            assertEquals(0, db.count("Gym"))
+            assertEquals(0, db.count("PendingWarmup"))
+        }
+    }
+
+    // Exercise the migrations registered at startup against only the helper's disposable database.
+    private fun withUpgradedDatabase(name: String, check: (SupportSQLiteDatabase) -> Unit) = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File(context.cacheDir, "$name.preferences_pb")
+        val app = AppContainer(context, databaseName = name, dataStoreFileOverride = file)
+        try {
+            val db = app.database.openHelper.writableDatabase
+            assertEquals(5, db.version)
+            check(db)
+        } finally {
+            app.close()
+            file.delete()
         }
     }
 

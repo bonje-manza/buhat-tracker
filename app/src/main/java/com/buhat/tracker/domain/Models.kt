@@ -6,6 +6,8 @@ enum class SetSide { LEFT, RIGHT }
 
 enum class PreviousSetSource { ANY_WORKOUT, SAME_TEMPLATE }
 
+enum class TrainingLevel { BEGINNER, INTERMEDIATE, ADVANCED }
+
 val SetType.countsForProgression: Boolean
     get() = this != SetType.WARMUP
 

@@ -1,6 +1,7 @@
 package com.buhat.tracker.data
 
 import com.buhat.tracker.data.local.Exercise
+import com.buhat.tracker.data.local.Gym
 import com.buhat.tracker.data.local.LoggedSet
 import com.buhat.tracker.data.local.SessionExercise
 import com.buhat.tracker.data.local.Template
@@ -14,6 +15,7 @@ import com.buhat.tracker.domain.PreviousSetSource
 import com.buhat.tracker.domain.STRONG_TEMPLATE_ID
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
+import com.buhat.tracker.domain.TrainingLevel
 import com.buhat.tracker.domain.WeightUnit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Required
@@ -28,7 +30,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.encodeToJsonElement
 import java.util.UUID
 
-const val BACKUP_FORMAT_VERSION = 3
+const val BACKUP_FORMAT_VERSION = 4
 const val MAX_BACKUP_BYTES = 20 * 1024 * 1024
 
 class BackupException(message: String) : Exception(message)
@@ -40,7 +42,11 @@ data class BackupProfile(
     @Required val age: Int? = null,
     @Required val weightKg: Double? = null,
     @Required val heightCm: Int? = null,
+    @Required val trainingLevel: TrainingLevel? = null,
 )
+
+@Serializable
+data class BackupGym(val id: String, val name: String)
 
 @Serializable
 data class BackupSettings(
@@ -100,6 +106,7 @@ data class BackupSession(
     val status: String,
     @Required val note: String? = null,
     @Required val importKey: String? = null,
+    @Required val gymId: String? = null,
 )
 
 @Serializable
@@ -143,6 +150,7 @@ data class Backup(
     val sessions: List<BackupSession>,
     val sessionExercises: List<BackupSessionExercise>,
     val sets: List<BackupSet>,
+    @Required val gyms: List<BackupGym> = emptyList(),
 )
 
 data class BackupSummary(
@@ -179,10 +187,16 @@ fun decodeBackup(text: String): Backup {
     if (version > BACKUP_FORMAT_VERSION) throw BackupException(NEWER_VERSION)
     if (version !in 1..BACKUP_FORMAT_VERSION) throw BackupException(NOT_A_BACKUP)
 
-    val rootToDecode = when (version) {
-        1 -> withFormat3Fields(withFormat2ExerciseFields(obj))
-        2 -> withFormat3Fields(obj)
-        else -> obj
+    var rootToDecode = obj
+    if (version < 2) rootToDecode = withFormat2ExerciseFields(rootToDecode)
+    if (version < 3) rootToDecode = withFormat3Fields(rootToDecode)
+    if (version < 4) {
+        val profile = rootToDecode["profile"] as? JsonObject ?: corrupt()
+        val patched = patchRows(rootToDecode, "sessions", mapOf("gymId" to JsonNull))
+        rootToDecode = JsonObject(
+            patched + ("gyms" to JsonArray(emptyList())) +
+                ("profile" to JsonObject(profile + ("trainingLevel" to JsonNull))),
+        )
     }
     val backup = try {
         backupJson.decodeFromString<Backup>(rootToDecode.toString())
@@ -206,21 +220,21 @@ private fun withFormat2ExerciseFields(root: JsonObject): JsonObject {
     return JsonObject(root + ("exercises" to JsonArray(patched)))
 }
 
+private fun patchRows(root: JsonObject, key: String, defaults: Map<String, JsonElement>): JsonObject {
+    val rows = root[key] as? JsonArray ?: return root
+    val patched = rows.map { element ->
+        val row = element as? JsonObject ?: return@map element
+        JsonObject(row + defaults)
+    }
+    return JsonObject(root + (key to JsonArray(patched)))
+}
+
 // Format 3 added required keys to four arrays. Older files predate them, so seed JSON defaults.
 private fun withFormat3Fields(root: JsonObject): JsonObject {
-    fun patch(root: JsonObject, key: String, defaults: Map<String, JsonElement>): JsonObject {
-        val rows = root[key] as? JsonArray ?: return root
-        val patched = rows.map { element ->
-            val row = element as? JsonObject ?: return@map element
-            JsonObject(row + defaults)
-        }
-        return JsonObject(root + (key to JsonArray(patched)))
-    }
-
-    var patched = patch(root, "exercises", mapOf("note" to JsonNull, "isUnilateral" to JsonPrimitive(false)))
-    patched = patch(patched, "sessions", mapOf("note" to JsonNull, "importKey" to JsonNull))
-    patched = patch(patched, "sessionExercises", mapOf("note" to JsonNull, "replacesSessionExerciseId" to JsonNull))
-    return patch(patched, "sets", mapOf("side" to JsonNull))
+    var patched = patchRows(root, "exercises", mapOf("note" to JsonNull, "isUnilateral" to JsonPrimitive(false)))
+    patched = patchRows(patched, "sessions", mapOf("note" to JsonNull, "importKey" to JsonNull))
+    patched = patchRows(patched, "sessionExercises", mapOf("note" to JsonNull, "replacesSessionExerciseId" to JsonNull))
+    return patchRows(patched, "sets", mapOf("side" to JsonNull))
 }
 
 fun Backup.summary() = BackupSummary(exportedAt, exercises.size, templates.size, sessions.size, sets.size)
@@ -258,7 +272,8 @@ private fun validateBackup(backup: Backup) {
     ).forEach { if (it !in 0..600) outOfRange() }
     if (backup.settings.restIncrementSeconds !in 5..60) outOfRange()
 
-    val uniqueIds = backup.exercises.map { it.id } +
+    val uniqueIds = backup.gyms.map { it.id } +
+        backup.exercises.map { it.id } +
         backup.templates.map { it.id } +
         backup.templateExercises.map { it.id } +
         backup.sessions.map { it.id } +
@@ -266,6 +281,7 @@ private fun validateBackup(backup: Backup) {
         backup.sets.map { it.id }
     if (uniqueIds.any { !validId(it) }) corrupt()
     listOf(
+        backup.gyms.map { it.id.lowercase() },
         backup.exercises.map { it.id },
         backup.templates.map { it.id },
         backup.templateExercises.map { it.id },
@@ -273,6 +289,17 @@ private fun validateBackup(backup: Backup) {
         backup.sessionExercises.map { it.id },
         backup.sets.map { it.id },
     ).forEach { if (it.size != it.toSet().size) throw BackupException("This backup has duplicate IDs.") }
+
+    val gymNames = mutableSetOf<String>()
+    for (gym in backup.gyms) {
+        val name = gym.name.trim()
+        if (name.isEmpty() || name.length > MAX_TEXT_LENGTH || name.equals("Unassigned", ignoreCase = true)) outOfRange()
+        if (!gymNames.add(name.lowercase())) throw BackupException("This backup has duplicate gym names.")
+    }
+    val gymIds = backup.gyms.map { it.id }.toSet()
+    if (backup.sessions.any { it.gymId != null && it.gymId !in gymIds }) {
+        throw BackupException("This backup references a missing gym.")
+    }
 
     backup.exercises.forEach {
         if (it.name.isBlank() || it.createdAt <= 0 || (it.archivedAt ?: it.createdAt) < it.createdAt) corrupt()
@@ -379,9 +406,13 @@ private fun validateBackup(backup: Backup) {
         }
 }
 
-fun Profile.toBackup() = BackupProfile(name, gender, age, weightKg, heightCm)
+fun Profile.toBackup() = BackupProfile(name, gender, age, weightKg, heightCm, trainingLevel)
 
-fun BackupProfile.toProfile() = Profile(name, gender, age, weightKg, heightCm)
+fun BackupProfile.toProfile() = Profile(name, gender, age, weightKg, heightCm, trainingLevel)
+
+fun Gym.toBackup() = BackupGym(id, name)
+
+fun BackupGym.toGym() = Gym(id, name.trim())
 
 fun Settings.toBackup() = BackupSettings(
     theme = theme.name,
@@ -451,7 +482,7 @@ fun BackupTemplateExercise.toTemplateExercise() = TemplateExercise(
 )
 
 fun WorkoutSession.toBackup() = BackupSession(
-    id, templateIdSnapshot, templateNameSnapshot, startedAt, finishedAt, status.name, note, importKey,
+    id, templateIdSnapshot, templateNameSnapshot, startedAt, finishedAt, status.name, note, importKey, gymId,
 )
 
 fun BackupSession.toSession() = WorkoutSession(
@@ -463,6 +494,7 @@ fun BackupSession.toSession() = WorkoutSession(
     status = WorkoutStatus.valueOf(status),
     note = note,
     importKey = importKey,
+    gymId = gymId,
     structureDirty = false,
 )
 

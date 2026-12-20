@@ -1,5 +1,6 @@
 package com.buhat.tracker.data
 
+import com.buhat.tracker.domain.TrainingLevel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -108,9 +109,75 @@ class BackupTest {
 
     @Test
     fun `a newer format version is rejected`() {
-        val json = encodeBackup(validBackup()).replace("\"formatVersion\": 1", "\"formatVersion\": 4")
+        val json = encodeBackup(validBackup().copy(formatVersion = BACKUP_FORMAT_VERSION + 1))
 
         assertRejected(json, "newer version")
+    }
+
+    @Test
+    fun `format 4 requires even empty gyms and nullable level and session gym keys`() {
+        val json = encodeBackup(validBackup().copy(formatVersion = 4))
+        assertEquals(4, decodeBackup(json).formatVersion)
+        for (key in listOf("gyms", "trainingLevel", "gymId")) {
+            assertRejected(withoutKeys(json, key), "corrupt")
+        }
+    }
+
+    @Test
+    fun `format 4 keeps the assigned gym and level and rejects an unknown level`() {
+        val original = validBackup()
+        val gym = BackupGym(otherId, "北".repeat(200))
+        val backup = original.copy(
+            formatVersion = 4,
+            profile = original.profile.copy(trainingLevel = TrainingLevel.INTERMEDIATE),
+            gyms = listOf(gym),
+            sessions = listOf(original.sessions.single().copy(gymId = otherId)),
+        )
+        val json = encodeBackup(backup)
+        assertEquals(backup, decodeBackup(json))
+        assertRejected(json.replace("INTERMEDIATE", "EXPERT"), "corrupt")
+        assertRejected(json.replace("\"INTERMEDIATE\"", "1"), "corrupt")
+        assertRejected(json.replace("\"id\": \"$otherId\",", ""), "corrupt")
+    }
+
+    @Test
+    fun `gym names must be usable and unique after trimming and folding case`() {
+        val backup = validBackup().copy(formatVersion = 4)
+        val gym = BackupGym(otherId, "North")
+        for (name in listOf(" ", " UNaSSIGNED ", "x".repeat(201))) {
+            assertRejected(encodeBackup(backup.copy(gyms = listOf(gym.copy(name = name)))), "outside the allowed range")
+        }
+        val duplicate = BackupGym(secondSessionId, " north ")
+        assertRejected(encodeBackup(backup.copy(gyms = listOf(gym, duplicate))), "duplicate gym names")
+    }
+
+    @Test
+    fun `malformed duplicate and dangling gym ids are rejected`() {
+        val backup = validBackup().copy(formatVersion = 4)
+        val gym = BackupGym(otherId, "North")
+        assertRejected(encodeBackup(backup.copy(gyms = listOf(gym.copy(id = "1-2-3-4-5")))), "corrupt")
+        assertRejected(encodeBackup(backup.copy(gyms = listOf(gym, gym.copy(name = "South")))), "duplicate IDs")
+        for (id in listOf("bad-id", secondSessionId)) {
+            val missing = backup.copy(gyms = listOf(gym), sessions = backup.sessions.map { it.copy(gymId = id) })
+            assertRejected(encodeBackup(missing), "missing gym")
+        }
+    }
+
+    @Test
+    fun `older formats cannot supply gyms or a training level`() {
+        val original = validBackup()
+        for (version in 1..3) {
+            val old = original.copy(
+                formatVersion = version,
+                profile = original.profile.copy(trainingLevel = TrainingLevel.ADVANCED),
+                gyms = listOf(BackupGym(otherId, "North")),
+                sessions = original.sessions.map { it.copy(gymId = otherId) },
+            )
+            val decoded = decodeBackup(encodeBackup(old))
+            assertTrue(decoded.gyms.isEmpty())
+            assertNull(decoded.profile.trainingLevel)
+            assertNull(decoded.sessions.single().gymId)
+        }
     }
 
     @Test

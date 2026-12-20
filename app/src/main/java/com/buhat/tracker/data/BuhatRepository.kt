@@ -837,6 +837,7 @@ class BuhatRepository(
                         exercises = dao.allExercises().map { it.toBackup() },
                         templates = dao.allTemplates().map { it.toBackup() },
                         templateExercises = dao.allTemplateExercises().map { it.toBackup() },
+                        gyms = dao.allGyms().map { it.toBackup() },
                         sessions = dao.allSessions().map { it.toBackup() },
                         sessionExercises = dao.allSessionExercises().map { it.toBackup() },
                         sets = dao.allSets().map { it.toBackup() },
@@ -864,6 +865,7 @@ class BuhatRepository(
                         dao.deleteAllSets()
                         dao.deleteAllSessionExercises()
                         dao.deleteAllSessions()
+                        dao.deleteAllGyms()
                         dao.deleteAllTemplateExercises()
                         dao.deleteAllTemplates()
                         dao.deleteAllExercises()
@@ -871,6 +873,7 @@ class BuhatRepository(
                             dao.insertExercises(backup.exercises.map { it.toExercise() }),
                             dao.insertTemplates(backup.templates.map { it.toTemplate() }),
                             dao.insertTemplateExercises(backup.templateExercises.map { it.toTemplateExercise() }),
+                            dao.insertGyms(backup.gyms.map { it.toGym() }),
                             dao.insertSessions(backup.sessions.map { it.toSession() }),
                             dao.insertSessionExercises(backup.sessionExercises.map { it.toSessionExercise() }),
                             dao.insertSets(backup.sets.map { it.toLoggedSet() }),

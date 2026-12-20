@@ -74,9 +74,18 @@ data class TemplateExercise(
     val targetRir: Int?,
 )
 
+@Entity(indices = [Index(value = ["nameLower"], unique = true)])
+data class Gym(
+    @PrimaryKey val id: String,
+    val name: String,
+    val nameLower: String = name.trim().lowercase(),
+)
+
 @Entity(
     tableName = "WorkoutSession",
+    foreignKeys = [ForeignKey(entity = Gym::class, parentColumns = ["id"], childColumns = ["gymId"])],
     indices = [
+        Index("gymId"),
         Index("status"),
         Index("finishedAt"),
         Index(value = ["status", "finishedAt"], name = "index_WorkoutSession_status_finishedAt"),
@@ -94,6 +103,7 @@ data class WorkoutSession(
     val note: String? = null,
     val importKey: String? = null,
     val structureDirty: Boolean = false,
+    val gymId: String? = null,
 )
 
 enum class WorkoutStatus { ACTIVE, FINISHED }
@@ -126,6 +136,27 @@ data class SessionExercise(
     val targetRir: Int?,
     val note: String? = null,
     val replacesSessionExerciseId: String? = null,
+)
+
+@Entity(
+    foreignKeys = [
+        ForeignKey(
+            entity = SessionExercise::class,
+            parentColumns = ["id"],
+            childColumns = ["sessionExerciseId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["sessionExerciseId", "position"], unique = true)],
+)
+data class PendingWarmup(
+    @PrimaryKey val id: String,
+    val sessionExerciseId: String,
+    val position: Int,
+    val weightKg: Double,
+    val reps: Int,
+    val rir: Int?,
+    val side: SetSide?,
 )
 
 @Entity(

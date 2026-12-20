@@ -1,12 +1,16 @@
 package com.buhat.tracker.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -22,22 +26,26 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.buhat.tracker.data.Profile
 import com.buhat.tracker.data.ProfileStore
 import com.buhat.tracker.data.SettingsStore
+import com.buhat.tracker.domain.TrainingLevel
 import com.buhat.tracker.domain.WeightUnit
 import com.buhat.tracker.domain.formatWeightValue
 import com.buhat.tracker.domain.lbToKg
 import com.buhat.tracker.domain.formatKg
 import com.buhat.tracker.domain.validateTextLength
+import com.buhat.tracker.ui.components.BuhatChoiceChip
 import com.buhat.tracker.ui.components.BuhatScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileEditorScreen(
     profileStore: ProfileStore,
@@ -60,9 +68,11 @@ fun ProfileEditorScreen(
         val displayedWeight = loaded.weightKg?.let { formatWeightValue(it, unit) }.orEmpty()
         var weight by rememberSaveable(loaded, unit) { mutableStateOf(displayedWeight) }
         var height by rememberSaveable(loaded) { mutableStateOf(loaded.heightCm?.toString().orEmpty()) }
+        var level by rememberSaveable(loaded) { mutableStateOf(loaded.trainingLevel) }
         var error by remember { mutableStateOf<String?>(null) }
         var saving by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
+        val focusManager = LocalFocusManager.current
 
         Column(
             modifier = Modifier
@@ -114,6 +124,23 @@ fun ProfileEditorScreen(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth().testTag("profile-height"),
             )
+            Spacer(Modifier.height(16.dp))
+            Text("Training level", style = MaterialTheme.typography.titleMedium)
+            FlowRow(
+                modifier = Modifier.selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                (listOf(null) + TrainingLevel.entries).forEach { option ->
+                    val label = option?.name?.lowercase()?.replaceFirstChar { it.titlecase() } ?: "Not set"
+                    BuhatChoiceChip(
+                        label = label,
+                        selected = level == option,
+                        modifier = Modifier.testTag("profile-level-$label"),
+                        onClick = { level = option },
+                    )
+                }
+            }
             error?.let {
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -127,6 +154,7 @@ fun ProfileEditorScreen(
             Button(
                 onClick = {
                     if (saving) return@Button
+                    focusManager.clearFocus()
                     val ageValue = age.toIntOrNull()
                      val weightValue = if (weight == displayedWeight) loaded.weightKg
                          else weight.toDoubleOrNull()?.let { if (unit == WeightUnit.LB) lbToKg(it) else it }
@@ -151,6 +179,7 @@ fun ProfileEditorScreen(
                                     age = ageValue,
                                     weightKg = weightValue,
                                     heightCm = heightValue,
+                                    trainingLevel = level,
                                 ),
                             )
                             withContext(Dispatchers.Main) { onBack() }

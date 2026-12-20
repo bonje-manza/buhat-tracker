@@ -1,5 +1,6 @@
 package com.buhat.tracker.data
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.room.withTransaction
@@ -8,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.buhat.tracker.data.local.BuhatDao
 import com.buhat.tracker.data.local.BuhatDatabase
 import com.buhat.tracker.data.local.Exercise
+import com.buhat.tracker.data.local.Gym
 import com.buhat.tracker.data.local.LoggedSet
 import com.buhat.tracker.data.local.SessionExercise
 import com.buhat.tracker.data.local.Template
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,6 +58,40 @@ class BuhatDatabaseTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val dataStore = PreferenceDataStoreFactory.create(scope = scope) { file }
         return BuhatRepository(db, SettingsStore(dataStore), ProfileStore(dataStore))
+    }
+
+    @Test
+    fun gymNamesAreUniqueAndSessionsRequireAnExistingGym() = runTest {
+        val sql = db.openHelper.writableDatabase
+        val gym = Gym("g", "North")
+        assertEquals(listOf(1L, -1L), dao.insertGyms(listOf(gym, Gym("other", "NORTH"))))
+        dao.insertSessions(listOf(WorkoutSession("s", "t", "Pull", 1, null, WorkoutStatus.ACTIVE)))
+        assertThrows(SQLiteConstraintException::class.java) {
+            sql.execSQL("UPDATE WorkoutSession SET gymId = 'missing'")
+        }
+        sql.execSQL("UPDATE WorkoutSession SET gymId = 'g'")
+        dao.deleteSessionById("s")
+        assertEquals(listOf(gym), dao.allGyms())
+    }
+
+    @Test
+    fun pendingPositionsAreUniquePerOccurrenceAndCascadeOnDeletion() = runTest {
+        val sql = db.openHelper.writableDatabase
+        dao.insertSessions(listOf(WorkoutSession("s", "t", "Pull", 1, null, WorkoutStatus.ACTIVE)))
+        val first = SessionExercise("se", "s", "e", "Row", 1, 3, 6, 10, 2)
+        dao.insertSessionExercises(listOf(first, first.copy(id = "se2", position = 2)))
+        sql.execSQL("INSERT INTO PendingWarmup VALUES ('a', 'se', 1, 40.0, 8, 2, 'LEFT'), ('b', 'se2', 1, 20.0, 5, NULL, NULL)")
+        assertThrows(SQLiteConstraintException::class.java) {
+            sql.execSQL("INSERT INTO PendingWarmup VALUES ('c', 'se', 1, 50.0, 5, 2, 'RIGHT')")
+        }
+        sql.execSQL("DELETE FROM SessionExercise WHERE id = 'se'")
+        sql.query("SELECT id FROM PendingWarmup").use {
+            assertEquals(1, it.count)
+            it.moveToFirst()
+            assertEquals("b", it.getString(0))
+        }
+        dao.deleteSessionById("s")
+        sql.query("SELECT id FROM PendingWarmup").use { assertEquals(0, it.count) }
     }
 
     @Test

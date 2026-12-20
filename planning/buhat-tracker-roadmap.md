@@ -2,13 +2,13 @@
 
 ## 1. Status, goal, and success criteria
 
-**Current status (2026-12-19):** Phases 0-28 are complete. The signed `versionCode 6` / `versionName 1.3.0` build passes the full isolated suite (171 unit tests, 319 device tests, 0 failed, 0 skipped) and the release verifier. The owner confirmed all manual checks and the visual pass on 2026-12-19. See Phase 28 for release evidence and the exported APK.
+**Current status (2026-12-20):** Phases 0–28 are complete through release 1.3.0. Phases 29–35 are planned and unstarted. Their goal is to use the right machine history at each gym, show progress during a workout, and review training across gyms for a calendar month.
 
-**Start here in a fresh session:** Read the results under Phases 24-28, the acceptance fixture in section 4.9.6, and the Phase 28 checklist. The section 4.9 code map describes the pre-implementation baseline at `d0455be`. All manual checks and the visual pass are confirmed.
+**Start here in a fresh session:** Read the Phases 29–35 decisions in section 3, the implementation details in section 4.10 and the Phase 29 migration checks. Section 4.10 uses the 1.3.0 baseline at `5d08639`. Section 4.9 describes the earlier baseline at `d0455be`. See Phase 28 for release evidence and the exported APK.
 
-**Planning verification:** A fresh-session builder review found no important unanswered planning questions. The roadmap diff was checked for whitespace errors. No app tests, builds, or device-sharing checks were run for this documentation-only update.
+**Planning verification:** The builder review raised three cases: repeated warm-ups, template fallback and unmatched sides. Sections 4.10.3–4.10.4 and Phases 32–33 cover them. No app tests or builds were run for this planning update.
 
-**Status:** Phases 0-28 are complete. The owner reported all manual checks passed on 2026-12-19: manual checks 10-19, the visual pass, physical-phone process kill/rest/vibration, the real Strong export, and real social-app single- and multipage sharing. The signed `versionCode 6` / `versionName 1.3.0` build passes the release verifier (approved signer, R8, resource shrinking, backup disabled, non-debuggable, no INTERNET, no broad storage permission). Latest full run (2026-12-19): 171 unit tests and 319 device tests, 0 failed, 0 skipped. A same-key install of the release over a code 5 build on the API 35 emulator showed the one-time update prompt and kept the profile and weight. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Rerun both suites before and after each phase.
+**Release 1.3.0 baseline:** The owner reported all manual checks passed on 2026-12-19: manual checks 10-19, the visual pass, physical-phone process kill/rest/vibration, the real Strong export, and real social-app single- and multipage sharing. The signed `versionCode 6` / `versionName 1.3.0` build passes the release verifier (approved signer, R8, resource shrinking, backup disabled, non-debuggable, no INTERNET, no broad storage permission). Latest full run (2026-12-19): 171 unit tests and 319 device tests, 0 failed, 0 skipped. A same-key install of the release over a code 5 build on the API 35 emulator showed the one-time update prompt and kept the profile and weight. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Rerun both suites before and after each phase.
 
 **Goal:** A private, offline Android strength log for you and your friends. Each install owns its data. You train from premade or custom templates, log every set with weight, reps, RIR, and type, get per-set double-progression targets, run a rest timer, and review e1RM progress. Any exercise can show and accept its own weight unit and its own working rest, and exercises can be reordered during an active workout. Each exercise can carry a persistent note and a unilateral flag. Exercises can be added, edited, replaced, or removed during a workout, with an optional template save-back at finish. Data moves by JSON export/import, and Strong CSV exports can be imported. Progress can show whole workouts. Delivery is a signed APK.
 
@@ -43,13 +43,20 @@
 23. A custom template's menu offers Duplicate. The copy preserves exercise order and prescriptions, has a unique copy name and new template/row IDs, and can be edited without changing the original.
 24. Each exercise occurrence in an active workout has its own editable workout-specific note, separate from its persistent exercise cue. The saved note survives restart, finish, history, and JSON backup restore. Replacing a noted exercise with no sets asks before removing its note.
 25. Share offers Compact and Full record previews. Both include the summary totals; Compact lists performed exercise names and Full record includes their set records. Long content becomes numbered 4:5 portrait images. Android's share sheet receives PNG files, and neither mode includes notes or profile data.
+26. Choose a gym before starting. Restore the same gym after interruption, display it in Active, History and Summary, and correct selected finished workouts without changing their sets.
+27. The same exercise at two gyms has independent warm-ups, targets, last-session references, progress indicators, charts and personal records. Training totals still cover every gym.
+28. Tapping Progress directly from Active opens the selected exercise and gym, even on a first visit with no previous sets.
+29. Past warm-ups appear as editable pending sets. Only explicitly logged sets enter the workout record or start rest.
+30. A calculator previews an editable, rounded warm-up sequence and replaces only the pending sets the user confirms.
+31. A green arrow identifies a weight or rep increase after logging. Plateau feedback uses the selected training level. Existing targets and “Use target” still behave as in section 4.3.
+32. Progress shows a calendar-month report with all-gym totals, gym-specific PR counts and working-set distribution by muscle group.
 
 ## 2. Scope
 
 **Included**
 
 - Native Android app, offline only, one local database per install.
-- Profile: name, gender, age, weight, height. Editable, optional fields.
+- Profile: name, gender, age, weight, height and, from Phase 29, training level. All fields are optional and editable.
 - Exercise library: seeded common exercises plus custom exercises with name, muscle group, and equipment.
 - Templates: 6 read-only premade templates, custom create/edit/duplicate/delete, exercise order, working-set count, rep range, optional target RIR.
 - Active workout: start from template, exercise order, per-set logging (weight, reps, RIR, type), set edit/delete, add set, finish/discard, resume after process death, elapsed session time.
@@ -64,7 +71,8 @@
 - Offline generation of Compact or Full record PNGs, paginated into 4:5 images when needed, shared through Android's share sheet.
 - Mid-workout add, edit, replace, and remove for session exercises, with a finish-time choice between this workout only and updating the template.
 - Unilateral Left/Right tracking with independent weight, reps, RIR, and progression targets.
-- Progress modes: Exercise progress and Workout history.
+- Progress modes: Exercise progress, Workout history and, from Phase 34, Month with muscle distribution.
+- Phases 29–35: saved gyms, gym assignment and correction, gym-specific lift history, Active → Progress selection, pending warm-ups, warm-up calculator, progress arrows and plateau warnings. Include data migration, JSON backup compatibility, accessibility and regression tests for criteria 26–32.
 - Strong CSV import with preview, duplicate skipping, exercise mapping, RPE-to-RIR conversion, and imported notes.
 - Weight display with at most two decimal places after a unit conversion.
 - Per-set double progression: each working-set position has its own weight and rep target derived from the same position in the previous source session.
@@ -83,7 +91,8 @@
 - Body-weight history, nutrition, cardio, 1RM test workflows.
 - Exercise images, instructions, muscle diagrams, video.
 - Percentage-based programs, auto-deloads, periodization, RPE-based progression.
-- Editing a finished workout (deleting one is allowed).
+- Editing a finished workout except for confirmed gym assignment or correction from Phase 30. Deleting a workout remains allowed.
+- Changes to the double-progression formula, automatic gym or experience detection, GPS, location permissions, machine calibration, equipment profiles, secondary-muscle weighting, monthly notifications and report sharing. Existing shared images and template prescriptions stay unchanged.
 - Per-exercise warmup or failure rest overrides. Only working rest is configurable per exercise.
 - A per-exercise weight increment setting. kg exercises step 2.5 kg; lb exercises step 5 lb.
 - Reordering a finished workout. Template changes from the active session happen only through the explicit finish prompt.
@@ -189,6 +198,24 @@
 | Image presentation | 1080 × 1350 PNG pages using Buhat's dark palette and bundled typeface, independent of app theme; no profile data | Assumption | One consistent export layout with readable text |
 | Versioning | Keep Room schema 4 and backup format 3 | Assumption backed by source inspection | `SessionExercise.note`, both timestamps, and their backup mappings already exist |
 
+**Gym-specific progress, warm-ups and monthly review (Phases 29–35)**
+
+Question numbers below refer to the Phases 29–35 planning session.
+
+| Area | Decision | Basis | Reason |
+|---|---|---|---|
+| Progress arrows | Preserve the current recommendation. Compare performed sets and indicate increases beside weight or reps. | User-confirmed Q1–Q2 | A planned increase in load often reduces reps. More reps with a lighter load should not earn a green arrow. |
+| Gym history | Use a saved gym for every lift comparison, including charts and PRs. Keep overall training totals and History combined. | User-confirmed Q3–Q4 | Different machines can feel different at the same indicated weight. A label alone would still mix their records. |
+| Past workouts | Leave legacy and Strong sessions Unassigned. Allow one or more selected sessions to be assigned or corrected after confirmation. | User-confirmed Q5 | Existing history may span both gyms. A blanket assignment would distort it. |
+| Workout start | Confirm each start from saved gyms, Add gym or Unassigned. List the last used first. | User-confirmed Q6 | A silent default could load the wrong targets. |
+| Warm-ups | Show the complete warm-up sequence as pending. Allow edit, log and skip. Offer a preview of 40% × 8, 60% × 5, 80% × 3 with an editable working weight and step. | User-confirmed Q7–Q8 | Reuse a known sequence or calculate one without claiming it was performed. |
+| Plateau threshold | Count stalled workouts after a baseline. Clear the warning on the first improved set. Choose Beginner, Intermediate or Advanced in Profile, or leave it unset. | User-confirmed Q9, Q12 | Two stalls for beginners, four for intermediate/advanced. Installation age says little about experience. |
+| Plateau comparisons | “Same template” requires its own baseline for plateau detection. A visit with working sets but no matching set starts a new baseline. | User-confirmed Q13–Q14 | Exercise order can change fatigue. Left and Right can have different starting points. |
+| Monthly report | Include one primary muscle group per working/failure set and an in-app monthly review under Progress. | User-confirmed Q10–Q11 | Set counts include bodyweight work and avoid using machine weights to estimate muscle contribution. |
+| Navigation | Open the Exercise view on a direct Active → Progress tap. | User request, Q4 | Avoid reselecting the lift or gym mid-session. |
+
+**Assumptions:** Use stable gym IDs and a saved picker to avoid splitting history over spelling or case. Keep Unassigned as a separate comparison group. Persist pending rows separately so they survive restarts without fake completion times. Calculate PRs and plateaus from history so corrections take effect. Use the current library muscle group for old months, with an Unclassified fallback. Carry the active side into Progress. Keep gym and level private in shared images. The rounding and queue rules in section 4.10 are implementation proposals.
+
 ## 4. Implementation plan
 
 ### 4.1 User flows
@@ -207,11 +234,11 @@
 
 **Run a workout**
 
-1. Workouts > Start workout. The session copies the template structure into `SessionExercise` rows, so later template edits do not change the session.
+1. Workouts > Start workout. From Phase 30, confirm the gym before starting. The session copies the template structure into `SessionExercise` rows, so later template edits do not change the session.
 2. Active screen: template name, session elapsed pill, exercise chips, logged sets for the selected exercise, next-set target card, logging card, rest timer.
 3. Logging card: type (Warmup/Working/Failure), weight, reps, RIR. Fields prefill from the same working-set position in the previous source session, else the last set in this session, else blank. A "Use target" action fills the recommended values.
 4. Log set. It is persisted immediately. The rest timer starts from the type's default. The next target updates.
-5. Warmups are ad hoc: they never count as template working sets, never feed progression, and never enter analytics.
+5. Log warm-ups manually or, from Phase 32, edit, log or skip pending warm-ups from history or the calculator. Warm-ups never count as template working sets, feed progression or enter analytics.
 6. Finish saves the session. If the session structure changed (add, edit, replace, remove, or reorder), Finish first asks "Update template" or "This workout only". Phase 24 then opens the saved workout's summary. Discard deletes the session after confirmation and opens no summary. Only one active session exists.
 
 **Configure an exercise**
@@ -246,11 +273,12 @@
 
 1. Home shows the profile, a 3-month e1RM trend for a selected exercise, and 4-week analytics with deltas against the prior 4 weeks.
 2. Progress offers Exercise progress and Workout history modes. Exercise progress lets the user pick any exercise, switch 1M/3M/1Y/All, see the e1RM chart and all-time stats, and open past workouts with PR badges and expandable sets. Workout history lists complete finished sessions newest first without choosing an exercise.
-3. A finished workout can be deleted with confirmation from either mode; derived analytics recalculate.
+3. A finished workout can be deleted with confirmation from Exercise or History. From Phase 30, History also allows confirmed gym corrections. Derived analytics recalculate.
+4. From Phase 31, Active → Progress selects the current lift and gym. From Phase 34, Month reviews all gyms together. See sections 4.10.2 and 4.10.5.
 
 **Back up and restore**
 
-1. Settings > Export data. Pick a location. JSON contains profile, settings, exercises, templates, sessions, and sets; it excludes an active session.
+1. Settings > Export data. Pick a location. JSON contains profile, settings, exercises, templates, sessions and sets. Format 4 adds gyms, session gym IDs and training level.
 2. Settings > Import data. Pick a file. The app validates everything, shows counts and export date, and requires "Replace all local data".
 3. Validation runs before any write. Room data replaces in one transaction; profile and settings are written after it. A validation failure leaves existing data untouched. A write failure is reported and the same file can be retried.
 4. Export and import are blocked while a workout is active.
@@ -262,6 +290,8 @@
 3. Confirm writes all new exercises and workouts in one transaction. Reimporting the same file reports zero new workouts.
 
 ### 4.2 Data model
+
+This section describes the 1.3.0 baseline. Section 4.10.1 specifies the Phase 29 changes to Room schema 5, backup format 4 and Profile.
 
 All IDs are UUID strings. Timestamps are epoch milliseconds UTC. Weights are kilograms.
 
@@ -297,6 +327,7 @@ Indices and uniqueness: `LoggedSet(sessionExerciseId)`, unique `LoggedSet(sessio
 
 **Source session**
 
+- From Phase 30, apply the gym filter before either lookup. The “Same template” fallback stays within that gym. Plateau counts in Phase 33 require matching templates when that setting is selected (section 4.10.4).
 - "Any workout": the most recent FINISHED session containing the exercise.
 - "Same template": the most recent FINISHED session whose `templateIdSnapshot` matches the active session's template snapshot. Falls back to Any workout if none.
 - Within the source session, flatten all occurrences of the exercise in row order, then filter to the requested side. Bilateral target lookup uses only unsided sets. A unilateral lookup uses only the matching side.
@@ -330,7 +361,7 @@ The bodyweight row overrides the add-weight row: weight 0 never increases.
 
 **PR rule**
 
-- Walk finished sessions chronologically per exercise and side. A working/failure set is a PR when its e1RM is strictly greater than every earlier e1RM for that exercise and side. Ties are not PRs. Bilateral sets compare only with unsided sets.
+- Walk finished sessions chronologically per exercise and side, also separating gyms from Phase 31. A working/failure set is a PR when its e1RM is strictly greater than every earlier e1RM in that group. Ties are not PRs. Bilateral sets compare only with unsided sets.
 - A session gets a PR badge if it contains at least one PR set for the selected exercise and side.
 - "New PRs" in the 4-week card = count of PR sets in the window. This is an assumption; change to distinct exercises if the number feels inflated.
 
@@ -534,7 +565,7 @@ The additions below have shipped. Do not implement them again. Section 4.9.1 is 
 - **Exercise rename/archive:** history uses `exerciseNameSnapshot`. Archiving hides an exercise from pickers but keeps history and templates working. Hard delete only when unreferenced; otherwise archive.
 - **Deleted template:** sessions keep `templateIdSnapshot` and name; "Same template" history still works for sessions that used it.
 - **Set edit/retype:** editing weight, reps, or RIR recalculates nothing stored. Changing type renumbers working indices chronologically for that exercise. Only the current session is editable.
-- **Delete set:** deleting the last set recalculates the next target. Deleting a middle working/failure set renumbers later working indices so positions stay contiguous. Finished workouts cannot be edited.
+- **Delete set:** deleting the last set recalculates the next target. Deleting a middle working/failure set renumbers later working indices so positions stay contiguous. Sets in finished workouts cannot be edited.
 - **Process death:** active session, logged sets, selected exercise, and rest end time restore. An unlogged input row is lost.
 - **Clock changes/reboot:** timer may drift or disappear; opening the app reconciles. Documented limitation.
 - **Bodyweight sets:** weight 0 is valid. They count for sets and reps but produce no e1RM point.
@@ -885,9 +916,59 @@ Expected summary:
 - Compact exports the performed exercise names without set detail. Full exports all eight set records. Neither exports any fixture note, even though notes are visible in-app.
 - Add enough long-name exercises/sets to force multiple image pages. Verify every set ID appears exactly once in the full page-content model, every rendered row fits its page, and the actual PNG preview is readable at phone size. Do not use the production totals helper to generate expected test values.
 
+### 4.10 Gym-specific progress, warm-ups and monthly review (Phases 29–35)
+
+Keep one offline Kotlin/Compose app. Store gyms, session assignments and pending warm-ups in Room. Store training level in the existing Profile DataStore. Derive comparisons and reports from completed sets. Keep per-set double progression intact.
+
+#### 4.10.1 Storage and history
+
+Paths below are relative to `app/src/main/java/com/buhat/tracker/` at `5d08639`. Unit and device tests use the same package paths under `app/src/test/java/` and `app/src/androidTest/java/`. Names introduced below are proposed contracts.
+
+- `data/local/Entities.kt:77–158`, `BuhatDatabase.kt:9–57`, `BuhatDao.kt:140–325,403–447`, `AppContainer.kt:76`: Room **4 → 5**. Add `Gym(id, name, nameLower)` with UUID identity and case-insensitive uniqueness, nullable `WorkoutSession.gymId` referencing it, and `PendingWarmup(id, sessionExerciseId, position, weightKg, reps, rir, side)` with a cascading occurrence reference and unique occurrence/position. Use the same weight, rep, RIR and side types as `LoggedSet`. An empty queue stays empty. No completion time or working index belongs on a pending row.
+- Validate trimmed gym names using `MAX_TEXT_LENGTH` (200), reject blanks, duplicates and the reserved label “Unassigned”. Keep saved gyms independent of workout deletion. Derive most recent use from session start time. Display names through the saved gym list. `null` means Unassigned only. A named gym never reads Unassigned data. Unassigned sessions can compare only with each other, and may contain mixed machines until corrected.
+- `data/ProfileStore.kt:13–52`, `ui/screens/ProfileEditorScreen.kt:47–154`: add nullable `Profile.trainingLevel` with `BEGINNER`, `INTERMEDIATE`, `ADVANCED`. Allow setting, changing and clearing it. Missing level keeps arrows enabled and shows a small Profile prompt in place of a plateau warning.
+- `data/Backup.kt:31–56,94–104,134–224,244–366,382–384,453–468` and `data/BuhatRepository.kt:825–897,1000–1014`: JSON **3 → 4**. Export gyms, session gym IDs and profile level. Require the new keys in v4, validate references, uniqueness, names and level before replacing anything. Patch formats 1–3 with empty gyms, null gym IDs and unset level after the existing upgrades. Keep existing active-workout guards, atomic Room replacement and preference-write retry. Delete sessions before gyms and insert gyms before sessions. Keep Strong import keys intact and default new imports to Unassigned. Exclude pending rows because export is blocked during workouts.
+- `domain/Models.kt:23–42`, both repository history mappings at `:783–823` and every flat history projection in `BuhatDao.kt`: propagate `gymId`. Compare nullable IDs with SQLite `IS :gymId`. Scope outer queries and candidate subqueries **before** ordering and limiting. Keep deterministic ties by session ID and then set completion time/ID. An active workout never supplies its own history.
+- `domain/Progression.kt:14–83`, `BuhatRepository.kt:546–562`, `BuhatDao.kt:208–265`: reuse `sourceSessionFor`, `exerciseSetsInSession`, `numberWorkingSets` and `nextTarget` on gym-filtered rows. For the reference, targets, prefill, warm-ups and arrows, “Same template” prefers the same template at this gym and falls back to any template at this gym only when none exists. Plateau counting never uses this fallback. “Any workout” stays inside the gym. A first visit has no prior values. The target may still borrow the last working set for a missing position. Arrows require an exact matching position.
+
+#### 4.10.2 Start, correction and navigation
+
+- `ui/screens/WorkoutsScreen.kt:136–152,206–245`, `data/BuhatRepository.kt:562–601`: confirm the gym before calling `startSession(templateId: String, gymId: String?): String`. Cancel leaves no new session. Resume keeps the existing gym. On “Discard and start”, choose the new gym before discarding anything. Recheck the active ID and gym on commit. Protect against duplicate taps and preserve the old session and timer if replacement fails.
+- Use `ProgressScreen.kt:214–225` History selection for one or several workouts. Show the destination and count before writing. `assignGym(sessionIds: Set<String>, gymId: String?)` must update only those finished sessions in one transaction. Reject missing, active or stale selections with no partial changes. Support correction back to Unassigned. Preserve import identity, timestamps, sets, notes and template references. Refresh affected histories, PRs, plateau calculations and monthly counts. Show the gym in the Active header, History and `WorkoutSummaryScreen.kt:147–166`. Keep gym names and training level out of both PNG modes and diagnostics.
+- `ui/BuhatApp.kt:169–218` already passes Home's selection to Progress. `ActiveWorkoutScreen.kt:243–263,363–397` holds the occurrence selection locally. Keep the active occurrence keyed by session across tab switches. Publish the resolved **exercise ID**, gym and selected side to the parent. Use them once on direct Active → Progress navigation. Open Exercise mode, preserve the chosen range, and allow manual changes afterward. Returning to Active restores the occurrence. Refresh selection on reorder, replacement (including reused occurrence IDs), removal, finish and discard. Clear stale state when no session/exercise exists.
+- `ProgressScreen.kt:89–192,226–273` should retain an explicit exercise/gym selection even when there are no finished sets there. Show an empty chart and zero sessions. A gym picker switches the exercise history. Distinguish “no selection yet” from an explicit Unassigned choice. Normal entry without a prior choice uses the exercise's latest gym. Home passes the gym of its latest workout. Preserve History → Summary → Back and other entry paths.
+- `domain/Analytics.kt:28–67,100–139,149–183`, `BuhatDao.kt:267–299`, `BuhatRepository.kt:76–82,530–545`, `HomeScreen.kt:162–174,305–310`: key all-time e1RM bests and prior-window SQL groups by `(gymId, exerciseId, side)`. Use the same key for PR badges, counts and pre-window bests. Filter Home's trend and side default to the displayed gym. Keep its four-week totals across gyms. Exercise charts, heaviest set, best e1RM, session count and exercise history use the selected gym. Whole-workout History includes every gym.
+
+#### 4.10.3 Warm-ups
+
+- At start, seed each exercise once from its reference session using `exerciseSetsInSession`. Templates and live add/replace reject duplicate exercise IDs (`Entities.kt:60–64`, `BuhatRepository.kt:371–374,448–451`). If historical data has repeated occurrences, merge their warm-ups in completion order once into the single current occurrence. Preserve repeated sets with distinct IDs. Copy weight, reps, RIR and matching side. Skip incompatible unsided/sided data. No warm-ups in that source means an empty queue.
+- Apply the same rule on add or replace. Discard the old queue when an occurrence is replaced, even if its ID is reused. Reorder by occurrence identity. Resume reads saved pending rows. History corrections and preference changes never silently replace an already prepared queue. If the exercise switches between bilateral and unilateral, prevent logging an incompatible pending row and allow skipping or recalculating it.
+- `BuhatRepository.kt:358–396,435–515,603–656,696–736`, `ActiveWorkoutScreen.kt:393–425,450–474,865–988`: show pending rows separately from logged sets. For example: `Warm-up 1 · 20 kg × 10 · Edit / Log / Skip`. Preserve the read-only last-session card and manual logging. Edit or skip only the selected pending ID. Consume a row and insert one `WARMUP` in the same transaction, using the normal validation and rest path. A stale tap saves nothing. Start warm-up rest only after commit. Retain the current timer on edits, skips and preview. Report timer failure separately from a committed log. Deleting a logged set does not recreate a pending row. Finish/discard clears outstanding rows. Queue changes never mark the template dirty or affect working positions, totals, summary, share or PRs.
+- Calculator: use the first working target for the exercise and side at this gym. If missing or zero, request a positive working weight. Use the exercise unit and an editable step defaulting to 2.5 kg or 5 lb. Compute percentages in that unit, round to the nearest step with ties up, keep the first of duplicate loads and omit zero or loads at/above the working weight. Validate finite positive inputs and the existing 1,000 kg storage bound. For no usable steps, explain how to lower the step or log manually. Use `domain/Units.kt` and `SessionRules.kt:34–39`. Convert only once for storage.
+- Preview, edit and explicitly apply to the remaining queue for the selected side. Show which rows will change. Cancel or invalid input leaves the queue unchanged. Check for intervening logs before replacement. Existing logged sets and the other side survive. Calculator RIR starts at the existing default of 2 and remains editable. Never change the working target or save a new global increment.
+
+#### 4.10.4 Arrows and plateaus
+
+- Compare each completed working/failure set with its exact prior ordinal for this exercise, side and gym, following the previous-set setting. Ignore warm-ups. Compare canonical kg, treating differences up to 0.000001 kg as equal to absorb conversion noise. No exact prior set means no arrow. A heavier successful set earns a weight arrow even with fewer reps. More reps at equal weight earn a reps arrow, including at bodyweight. When both rise show both. A lighter load earns neither. A zero-rep attempt earns no improvement. These are progress indicators, independent of e1RM records.
+- Render next to the logged values in `ActiveWorkoutScreen.kt:876–927`, e.g. `82.5 kg ↑ × 6` or `80 kg × 11 ↑`. Announce the improved field for accessibility. No success signal from typing, prefilling, a pending warm-up or tapping “Use target”. Recompute on edit, deletion, side or type changes.
+- For a plateau use comparable **finished workouts**, once per exercise per session. The existing latest-session lookup returns at most two candidates. Reuse the exercise-history query for this gym. In “Same template” filter to the active `templateIdSnapshot` before counting, with no fallback. In “Any workout” include every template at this gym. Skip active workouts, skipped exercises and warm-up-only visits. The latest three or five eligible sessions suffice to test the threshold.
+- In chronological order, compare adjacent eligible visits at matching set positions within each side. No matching pair makes the later visit the new baseline with zero stalls. One improved pair on either side resets the exercise count. A comparable repeat or decline adds one stall regardless of set count. Do not persist a counter.
+- Example: `80 × 8 → 80 × 8 → 80 × 8` gives two stalls. Show “No increase in 2 workouts at this gym” on the next visit for Beginner. Intermediate and Advanced require five comparable finished visits including the baseline. Do not count today's incomplete session as another stall. Suppress the warning immediately on an improved logged set, restore it if the improvement is undone, and leave no effect after discard.
+
+#### 4.10.5 Monthly review and muscle distribution
+
+- Add Month alongside Exercise and History in `ProgressScreen.kt:89–117,155–225`. Default to the current month, allow past calendar months and label the current one “In progress”. Use local `YearMonth` boundaries via the device zone, from the first day's start inclusive to the next month's start exclusive, using `finishedAt`. Omit future sessions. Keep existing 28-day Home and 30-day Progress windows unchanged.
+- Reuse finished `history()`, `allExercises()`, `prSetIds` and the working/failure predicate. Calculate PRs chronologically with earlier months included before counting the selected month. Sum across gyms. Include a workout once if it has an eligible set. Count each unilateral side and each repeated occurrence once per performed set. Sum `weightKg × reps` and display the global unit. Active sessions and warm-ups contribute nothing. Reflect edits to gym assignments, deletes and imports. Compute off the UI thread while Month is open.
+- Show workouts, working/failure sets, volume and PR-set count. For completed months show the previous calendar month's values and differences. Avoid dividing by a zero previous total. For the current month show totals to date. Handle an empty month with zero totals and a clear empty state.
+- Count eligible sets by the exercise's single primary `muscleGroup`, including archived exercises. Keep unmatched exercises in Unclassified so the count reconciles. Show counts and `100 × group sets / eligible sets` to one decimal place in descending count order. Display no percentages for an empty month. Count bodyweight sets even at zero volume. No secondary credit.
+
+**Hand-check fixture:** Prior month: Gym A bench 80 kg × 8. Selected month: Gym A bench warm-up 40 × 10, working 80 × 8, failure 80 × 6. Gym B bench 60 × 10, plus a Back exercise 10 × 10 Left and 10 × 10 Right. No other history. Expect **2 workouts, 5 sets, 1,920 kg, 3 PR sets** (Gym B bench and each Back side). Chest **3/5 = 60%**, Back **2/5 = 40%**. Gym A ties its prior best. Moving the second workout to Gym A drops the month to 2 PRs and leaves volume and distribution unchanged.
+
 ## 5. Phase-by-phase roadmap
 
 Each phase ends with a working build and a verifiable outcome. Do not start a phase until its prerequisites pass.
+
+**Verification for Phases 29–35:** Run the isolated runner in section 6 before and after each phase. Add the phase's tests first, observe the intended failure, then implement and rerun. Record fresh counts and failures. The full run must say `RESULT: PASS` with zero failures or skips. Focused runs can diagnose a failure. They do not close a phase.
 
 ### Phase 0 - Build and device gate
 
@@ -1703,6 +1784,113 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Release gates:** Closed on 2026-12-19. The owner reported all manual checks passed, including Phase 14 checks 10-13 and the visual pass, Phase 22 checks 14-19, the Phase 23 visual check, physical-phone process kill/rest/vibration, the real Strong export, and single-/multipage receipt and readability in a real installed social app. No gate remains open for 1.3.0.
 
+### Phase 29 - Preserve gyms and training level across upgrades
+
+**Outcome:** A 1.3.0 install upgrades without losing data. A saved level and gym assignments survive JSON export and restore.
+
+**Prerequisites:** Phase 28 baseline. Before any real-data upgrade, export and retain a verified 1.3.0 backup. Use isolated fixtures first.
+
+**Work**
+
+- [ ] In `data/MigrationTest.kt`, add `migrate4To5KeepsSessionsAndDefaultsGym` and `migrate1To5RunsTheWholeChain`. Seed active, finished and Strong rows with notes, overrides, sides and import keys. Assert identical IDs, timestamps, values and indexes, null gym references and empty new tables.
+- [ ] In `data/BuhatDatabaseTest.kt` cover duplicate gym names, missing gym references, duplicate pending positions and deletion cascades. Run the targeted migration test after generating the schema and before accepting the migration.
+- [ ] Add the two entities and one nullable column from 4.10.1. Register `MIGRATION_4_5` in `AppContainer.kt` and retain schemas 1–4. Generate `app/schemas/com.buhat.tracker.data.local.BuhatDatabase/5.json` through Room. Verify fresh and migrated databases match. Do not use destructive fallback.
+- [ ] In `data/ProfileSettingsStoreTest.kt` and `ui/ScreenTest.kt` cover unset, set, change, clear and recreation. Extend `ProfileStore`, `ProfileEditorScreen` and their constructors without erasing other profile fields.
+- [ ] Extend `data/BackupTest.kt`, `data/BackupRepositoryTest.kt` and `ui/BackupScreenTest.kt` before changing `Backup.kt` and repository mappings. Keep genuine v1–3 fixtures. Change future-version tests that currently reject 4 to use `BACKUP_FORMAT_VERSION + 1`. Update the current export expectation from 3 to 4.
+- [ ] Test v4 round trips including an unused gym. Reject missing keys, malformed IDs, unknown level, duplicate normalized names and dangling gym references before replacement. Retest active export/import guards, Strong duplicate skipping and recovery.
+
+**Acceptance:** Both upgrade paths pass. Legacy sessions stay Unassigned, level stays unset, a named session resolves to its original gym after restore, and invalid imports leave local data intact. Block the next phase if either migration or backup validation fails. Older app builds cannot read v4 exports.
+
+### Phase 30 - Choose a gym and correct workout history
+
+**Outcome:** New and reassigned workouts use the intended gym. The Active reference, prefill and targets use only that gym.
+
+**Prerequisites:** Phase 29.
+
+**Work**
+
+- [ ] Add cross-gym fixtures to `data/ExerciseHistoryQueryTest.kt`, `data/SessionRepositoryTest.kt` and `data/HistoryRepositoryTest.kt`. Include a newer workout at B, an older one at A, a different template at A, and an Unassigned workout. Test both previous-set settings before updating DAO projections, repository mappings and candidate selection.
+- [ ] Implement `observeGyms()`, `createGym(name: String): String`, the start contract and `assignGym` from 4.10.2. Retain explicit null for Unassigned in fixtures. Serialize session writes. Validate and update selected IDs atomically, including selections exceeding a single SQLite bind limit.
+- [ ] Add the same picker to both start paths and History correction. Show the current assignment in Active, History and Summary. Preserve resume, cancel, discard, retry, and both template-save choices. Update start helpers in `ui/ActiveWorkoutTest.kt`, `ProgressScreenTest.kt`, `RestTimerTest.kt`, `SettingsScreenTest.kt`, `ScreenTest.kt` and `WorkoutSummaryScreenTest.kt` to choose a gym explicitly.
+- [ ] In `data/StrongImportRepositoryTest.kt` and `ui/ProgressScreenTest.kt`, assign two imported workouts, correct one, then repeat the import. Check the same identities and no duplicates. Exercise stale selection, cancellation and failed-write rollback.
+
+**Acceptance:** A's 80 kg × 10 in a 6–10 range yields 82.5 kg × 6 even if B logged 100 kg more recently. A new gym gets a blank first weight. Unassigned never supplies A or B. Canceling a replacement start preserves the active workout and rest. Assigning a gym changes no performed values.
+
+### Phase 31 - Open the active lift and isolate gym records
+
+**Outcome:** Active → Progress lands on the right exercise, side and gym. All lift records use the same scope.
+
+**Prerequisites:** Phase 30. Keep Phases 30–31 together for user-facing delivery to avoid mixed charts.
+
+**Work**
+
+- [ ] Add a direct tab-switch case in `TabNavigationTest.kt` and `ui/ProgressScreenTest.kt`. Select a non-first exercise, choose Right, visit Progress from Active and return. Cover no history, replacement in place, removal, recreation, finish, no active session, and manual picker changes.
+- [ ] Wire `BuhatApp`, `ActiveWorkoutScreen`, `HomeScreen` and `ProgressScreen` per 4.10.2. Scope selection to the active session. Ensure stale asynchronous results for another gym cannot appear while loading. Keep the selected date range.
+- [ ] Extend `domain/AnalyticsTest.kt`, `data/HomeDashboardTest.kt` and `data/PrRecomputeTest.kt` with a prior best outside Home's window at A and a lighter first set at B. Update the PR key, SQL grouping, map types, chart inputs, history badges and gym picker. Keep the existing bounded Home queries.
+- [ ] Verify deletion, reassignment and backup restore recompute PRs in both affected gyms. Check History → Summary → Back and Home → Progress still work.
+
+**Acceptance:** A heavier A record cannot suppress B's first PR. Selecting B shows only B's lift stats. Home totals and whole history still include both. A direct tab switch selects the active lift even when its chart is empty, and subsequent manual selection sticks.
+
+### Phase 32 - Preload and calculate warm-ups
+
+**Outcome:** A reusable warm-up list is ready on entry, and the calculator can change the remaining sets without changing the workout record.
+
+**Prerequisites:** Phase 30 and the Phase 29 pending table. Coordinate Active screen changes with Phase 31.
+
+**Work**
+
+- [ ] Add `domain/WarmupsTest.kt` for source ordering, merged historical occurrences without duplication, matching sides, units, rounding, duplicate loads, invalid inputs and no usable steps. Add `domain/Warmups.kt` with the pure `warmupRamp(workingKg: Double, stepInUnit: Double, unit: WeightUnit): List<WarmupStep>` returning weight in kg and integer reps per step.
+- [ ] In `data/SessionRepositoryTest.kt` and `data/RestTimerRepositoryTest.kt` test seed-once, exact-ID consumption, rollback, duplicate taps, edit/skip, replacement, recreation, finish and discard. Implement the queue lifecycle in 4.10.3. Share validation and timer handling with `logSet`.
+- [ ] In `ui/ActiveWorkoutTest.kt` verify the pending list and preview. Add the controls in Active. Keep logged rows, manual warm-ups, the read-only reference card and working-set form separate. Verify a changed queue cannot be overwritten by a stale calculator preview.
+- [ ] Check 100 kg with a 2.5 kg step gives **40 × 8, 60 × 5, 80 × 3**. Check 135 lb with a 5 lb step gives **55 × 8, 80 × 5, 110 × 3**. Verify the kg/lb override, edited step, single side, bodyweight and first-visit paths.
+
+**Acceptance:** Two preloaded warm-ups yield zero logged sets and no timer. Logging one and skipping one yields exactly one performed warm-up and one rest start. Reopening never duplicates it. Applying a ramp changes no logged sets. Working position 1, volume and PRs are unchanged.
+
+### Phase 33 - Show progress and plateaus during a workout
+
+**Outcome:** The user can see what improved and when several comparable workouts have stalled.
+
+**Prerequisites:** Phases 29–31. Share the Active screen changes with Phase 32 in sequence.
+
+**Work**
+
+- [ ] In `domain/ProgressionTest.kt` pin the existing 10/9/8 target fixture and add exact-position comparisons: after 80 × 10, `82.5 × 6` earns weight, `80 × 11` earns reps, `82.5 × 11` earns both, `75 × 12` earns neither. Test missing positions, failure sets, bodyweight, zero reps, side isolation and unit conversion.
+- [ ] Add pure comparison and consecutive-stall calculations beside `nextTarget` in `domain/Progression.kt`. Use `data/ExerciseHistoryQueryTest.kt` to prove the gym-scoped history reaches the fifth valid visit despite intervening unrelated workouts. Keep target lookup separate from exact comparisons.
+- [ ] At identical loads and reps within one gym, assert `Push B → Push A → Push A` gives **one** stall for Push A under “Same template” and **two** under “Any workout”. Verify the first Push A can still borrow a target from B. Assert `Left → Left → Right → Right` gives **one** stall, and an intervening workout without the lift has no effect.
+- [ ] In `ui/ActiveWorkoutTest.kt` cover no level, all three levels, an improved second set, undo, retyping to warm-up, a switched gym, and failed logging. Add field-specific arrow semantics and a single exercise-level plateau message to Active. Do not change PR criteria or target arithmetic.
+
+**Acceptance:** A baseline plus one repeat shows no beginner warning. Two repeats trigger it on the next visit. Intermediate and Advanced need four repeats. An improved logged set clears it immediately. Changing Profile level recalculates the threshold. No warning appears without a level.
+
+### Phase 34 - Review a calendar month and muscle distribution
+
+**Outcome:** Progress explains how training was split across muscle groups and how the month compares with the previous one.
+
+**Prerequisites:** Phase 31 PR grouping. No dependency on the calculator or plateau arithmetic.
+
+**Work**
+
+- [ ] Add `domain/MonthlyReportTest.kt` for the 4.10.5 fixture, a prior record outside both months, empty months, bodyweight, repeated exercises, both sides, unclassified rows, leap February, December → January and a local midnight boundary.
+- [ ] Add `domain/MonthlyReport.kt` with pure `monthlyReport(history: List<HistorySession>, muscleByExercise: Map<String, String>, month: YearMonth, zone: ZoneId, nowMillis: Long): MonthlyReport`. Return current totals, prior totals for completed months and group counts. Use the existing PR calculation and derive percentages from unrounded counts.
+- [ ] Extend `ui/ProgressScreenTest.kt` for month switching, current-month labeling, recreation, error/retry, empty history and changes after deletion or reassignment. Add the Month view from 4.10.5. Keep History and Exercise selection independent of month navigation.
+
+**Acceptance:** The fixture shows 2 workouts, 5 sets, 1,920 kg, 3 PRs and 60% Chest / 40% Back. Moving the B workout to A changes only the PR total to 2. No invalid percentage appears for a zero denominator. Existing Home and Exercise date windows still pass.
+
+### Phase 35 - Validate the complete workout flow
+
+**Outcome:** Evidence covers upgrade, a workout at each gym, recovery, reports, privacy and backup restore.
+
+**Prerequisites:** Phases 29–34.
+
+**Work**
+
+- [ ] Run the isolated suite. Exercise a populated 1.3.0 upgrade on an isolated device. Verify an existing active workout survives as Unassigned without manufacturing warm-ups. Assign old and imported sessions, choose a level, then start at A and B.
+- [ ] Interrupt a workout after editing, skipping and logging warm-ups. Reopen, visit Progress, return, improve one set, finish, reopen Summary and inspect Month. Check counts against 4.10.5 and verify both previous-set settings, mixed units, both sides, rest and template save-back.
+- [ ] Export v4 and restore on an isolated install. Compare gyms, assignments, level, histories, recomputed records and report totals. Verify invalid restores preserve the previous data. Retest v1–3 and Strong duplicate imports.
+- [ ] Check dark and light themes, 1.0× and 1.3× text, long gym names, 48 dp controls, screen-reader labels and non-color cues. Verify private gym names and level never enter shared workout PNGs or diagnostics. Verify no new location, Internet or broad storage permission.
+- [ ] Record fresh evidence for each phase. Leave failures and unrun checks open. Build signing, publishing and release numbering require separate authorization.
+
+**Acceptance:** All seven criteria have passing evidence, including restart, upgrade and backup checks. Earlier release results remain historical.
+
 ### 5.1 Traceability
 
 | Requirement | Planned work | Acceptance evidence |
@@ -1748,17 +1936,36 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 | Separate workout-specific exercise notes | Phase 26 | `SessionRepositoryTest`, `ActiveWorkoutTest` and `BackupRepositoryTest`: note isolation, replacement confirmation, read-only history and backup restore |
 | Compact and Full record social images | Phase 27 | `WorkoutSummaryScreenTest`: expected content, pagination, PNGs, chooser intents and cache recovery. Real receiving-app handoff owner-confirmed on 2026-12-19 |
 | Integrated new-feature verification | Phase 28 | `WorkoutSummaryScreenTest`: both Finish choices, Compact/Full share and restored notes. Emulator QA: process death, History reopen and code 5 to 6 upgrade. See Phase 28 for release evidence |
+| 26. Gym selection, assignment and persistence | 29–30, 35 | Upgrade, user confirmation, rollback, correction, Strong and backup tests |
+| 27. Independent gym histories | 30–31, 35 | Two gyms, Unassigned, both source settings, prior PRs and combined totals |
+| 28. Active → Progress | 31, 35 | Selected exercise, side and gym, empty state and return |
+| 29. Pending historical warm-ups | 32, 35 | Process restart, skip, single log, rest and totals |
+| 30. Warm-up calculator | 32, 35 | Hand-calculated kg/lb ramps, cancel and partial replacement |
+| 31. Arrows and plateaus | 29, 33, 35 | Exact matched sets, baseline + 2/4, correction and unchanged targets |
+| 32. Month and muscle distribution | 34–35 | Boundary tests, group counts and the 1,920 kg fixture |
 
 ## 6. Dependencies, remaining uncertainties, and next step
 
 ### Dependencies and parallel work
+
+- **Phases 29–35:** Start with 29 → 30 → 31. Then run 32 and 33 sequentially because both edit Active and its tests. After 31, the Month calculations and unit tests can proceed independently of Active. Coordinate changes to `ProgressScreen.kt`, `BuhatRepository.kt` and shared test fixtures. Phase 35 requires all six preceding phases.
+
+**Release 1.3.0 dependencies**
 
 - All four Phase 28 prerequisites are implemented: summary (24), duplication (25), occurrence notes (26) and image sharing (27).
 - Release 1.3.0 is complete: Phase 28, the Phase 14/22 manual checks, the Phase 23 visual check, and the Phase 27 real-receiver check passed. See Phase 28 for evidence.
 - Phase 20 depends on notes, sides, and replacement display. Phase 21 depends on the data model and whole-workout history. Phase 22 follows all new phases. Phase 23 shares `domain/Progression.kt` and `ui/screens/ActiveWorkoutScreen.kt` with Phases 3, 12, 13, and 19; it landed after Phase 22, so the release verification stays valid.
 - Shared contracts to freeze before parallel work: the side-aware domain signatures, the import identity string, and the new dialog and screen test tags. The schema 4 fields, `SetSide`, the note cap, `BACKUP_FORMAT_VERSION = 3`, and the finish prompt states are implemented and frozen.
 
-### New-work uncertainty map
+### New-work uncertainty map (Phases 29–35)
+
+- **Settled facts:** Release 1.3.0 uses Room 4, backup 3, a single muscle group per exercise and separate Home/Progress history paths. The exercise's working target and last-session reference share a source. File references in section 4.10 come from local inspection.
+- **Settled decisions:** The Phases 29–35 table in section 3 records Q1–Q14. Arrows and plateaus supplement the existing double-progression rule. Both monthly review and muscle distribution are included.
+- **Questions:** No product decisions remain open. Section 3 distinguishes implementation assumptions from confirmed decisions.
+- **Still unchecked:** Migration, actual use with two gyms, performance with a large imported history and all new tests. If monthly review stalls on a large import, measure before switching to bounded month queries seeded with per-gym prior bests. Keep the same fixture as the acceptance gate.
+- **Excluded:** Implementation and release during planning. See section 2 for product exclusions.
+
+### Release 1.3.0 uncertainty map (Phases 24–28)
 
 - **Settled facts:** Schema 4 and backup 3 store session notes and timestamps. Custom menus offer Duplicate. Finish and History open the saved workout summary, where Share offers both image modes.
 - **Settled user decisions:** Q1-Q8 are recorded in section 3. No recommendation or unanswered option is treated as agreement.
@@ -1780,7 +1987,7 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 - Height stays in centimeters when units are pounds.
 - Default RIR is 2 when there is no history; target RIR is advisory.
 - Rest increment is 15 seconds; per-type defaults are 1:00, 2:00, 3:00.
-- Finished workouts can be deleted but not edited.
+- In 1.3.0 finished workouts can be deleted but not edited. Phase 30 adds gym assignment and correction only.
 - Home shows total finished workouts instead of the design's "sessions per lift" wording, which is ambiguous.
 - Delta colors use improvement green and decline muted/orange. The design's green negative volume number is treated as a mockup artifact.
 - Default theme is Dark, default unit is kg, default previous-set source is Any workout, and Progress defaults to the 3M range.
@@ -1840,6 +2047,8 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 - Losing the release keystore forces friends to uninstall and lose local data unless they export first.
 
 ### Next step
+
+**Phase 29:** Once implementation is authorized, run the isolated baseline below, then start with `migrate4To5KeepsSessionsAndDefaultsGym` in `data/MigrationTest.kt`. Use the 1.3.0 schema and a verified backup for upgrade checks.
 
 Release 1.3.0 is complete and exported at `C:\Users\Admin\Downloads\buhat-1.3.0.apk` (SHA-256 `609D95572A9EC7CACDCDBBA9D3FA7F4F8054911B83984472DE63F8E3A57B538C`).
 

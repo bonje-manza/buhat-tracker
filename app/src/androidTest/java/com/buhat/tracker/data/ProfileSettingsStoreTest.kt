@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buhat.tracker.domain.AppTheme
 import com.buhat.tracker.domain.PreviousSetSource
+import com.buhat.tracker.domain.TrainingLevel
 import com.buhat.tracker.domain.WeightUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,7 @@ class ProfileSettingsStoreTest {
         assertNull(profile.age)
         assertNull(profile.weightKg)
         assertNull(profile.heightCm)
+        assertNull(profile.trainingLevel)
     }
 
     @Test
@@ -80,7 +82,7 @@ class ProfileSettingsStoreTest {
         val file = files.last()
 
         profileStore.save(
-            Profile(name = "Avery Kamp", gender = "Female", age = 29, weightKg = 64.5, heightCm = 171),
+            Profile("Avery Kamp", "Female", 29, 64.5, 171, TrainingLevel.ADVANCED),
         )
         settingsStore.save(
             Settings(theme = AppTheme.LIGHT, unit = WeightUnit.LB, previousSetSource = PreviousSetSource.SAME_TEMPLATE),
@@ -96,7 +98,8 @@ class ProfileSettingsStoreTest {
         val recreatedScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scopes.add(recreatedScope)
         val recreated = PreferenceDataStoreFactory.create(scope = recreatedScope) { file }
-        val recreatedProfile = ProfileStore(recreated).profile.first()
+        val profiles = ProfileStore(recreated)
+        val recreatedProfile = profiles.profile.first()
         val recreatedSettings = SettingsStore(recreated).settings.first()
 
         assertEquals("Avery Kamp", recreatedProfile.name)
@@ -104,6 +107,11 @@ class ProfileSettingsStoreTest {
         assertEquals(29, recreatedProfile.age)
         assertEquals(64.5, recreatedProfile.weightKg!!, 0.0)
         assertEquals(171, recreatedProfile.heightCm)
+        assertEquals(TrainingLevel.ADVANCED, recreatedProfile.trainingLevel)
+        profiles.save(recreatedProfile.copy(trainingLevel = TrainingLevel.BEGINNER))
+        assertEquals(TrainingLevel.BEGINNER, profiles.profile.first().trainingLevel)
+        profiles.save(recreatedProfile.copy(trainingLevel = null))
+        assertEquals(Profile("Avery Kamp", "Female", 29, 64.5, 171), profiles.profile.first())
         assertEquals(AppTheme.LIGHT, recreatedSettings.theme)
         assertEquals(WeightUnit.LB, recreatedSettings.unit)
         assertEquals(PreviousSetSource.SAME_TEMPLATE, recreatedSettings.previousSetSource)

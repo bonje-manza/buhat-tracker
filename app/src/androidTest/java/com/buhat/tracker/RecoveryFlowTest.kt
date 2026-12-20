@@ -23,17 +23,19 @@ class RecoveryFlowTest {
 
     private val app get() = ApplicationProvider.getApplicationContext<BuhatApplication>()
 
-    private fun capturedBackup(): String =
+    private fun capturedBackup(file: String = "phase6-backup.json"): String =
         InstrumentationRegistry.getInstrumentation().context.assets
-            .open("phase6-backup.json").bufferedReader().use { it.readText() }
+            .open(file).bufferedReader().use { it.readText() }
+
+    private fun recover(text: String) {
+        val before = app.containerGeneration.value
+        app.recoverWithBackup(text)
+        compose.waitUntil(10_000) { app.containerGeneration.value > before }
+    }
 
     @Test
     fun successfulRecoveryRestoresTheBackup() {
-        val before = app.containerGeneration.value
-
-        app.recoverWithBackup(capturedBackup())
-
-        compose.waitUntil(10_000) { app.containerGeneration.value > before }
+        recover(capturedBackup())
         runBlocking {
             assertEquals("Avery Kamp", app.container.profileStore.profile.first().name)
             assertEquals(1, app.container.database.dao().exerciseCount())
@@ -43,11 +45,11 @@ class RecoveryFlowTest {
 
     @Test
     fun failedRecoveryShowsAnErrorAndSeedsAFreshApp() {
-        val before = app.containerGeneration.value
+        // Start with a restored 1.3.0 install even if an earlier UI test switched to in-memory stores.
+        recover(capturedBackup("backup-v3.json"))
+        runBlocking { assertEquals(1, app.container.database.dao().exerciseCount()) }
 
-        app.recoverWithBackup("{not a backup}")
-
-        compose.waitUntil(10_000) { app.containerGeneration.value > before }
+        recover("{not a backup}")
         assertNotNull(app.recoveryError.value)
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Backup did not import").fetchSemanticsNodes().isNotEmpty()

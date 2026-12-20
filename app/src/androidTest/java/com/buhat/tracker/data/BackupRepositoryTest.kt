@@ -7,10 +7,12 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.buhat.tracker.data.local.BuhatDatabase
+import com.buhat.tracker.data.local.Gym
 import com.buhat.tracker.domain.AppTheme
 import com.buhat.tracker.domain.PreviousSetSource
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
+import com.buhat.tracker.domain.TrainingLevel
 import com.buhat.tracker.domain.WeightUnit
 import com.buhat.tracker.domain.TemplateExerciseDraft
 import com.buhat.tracker.AppContainer
@@ -42,6 +44,8 @@ class BackupRepositoryTest {
     private lateinit var settingsStore: SettingsStore
     private lateinit var storeScope: CoroutineScope
     private lateinit var preferences: DataStore<Preferences>
+    private val north = Gym("00000000-0000-4000-8000-000000000001", "North")
+    private val unused = Gym("00000000-0000-4000-8000-000000000002", "South")
 
     private data class Counts(
         val exercises: Int,
@@ -117,7 +121,8 @@ class BackupRepositoryTest {
         val json = repo.exportBackup()
         val backup = decodeBackup(json)
 
-        assertEquals(3, backup.formatVersion)
+        assertEquals(4, backup.formatVersion)
+        assertFalse(json.contains("pendingWarmups"))
         assertEquals(57, backup.exercises.size)
         assertEquals(6, backup.templates.size)
         assertEquals(26, backup.templateExercises.size)
@@ -130,6 +135,58 @@ class BackupRepositoryTest {
         assertEquals("SAME_TEMPLATE", backup.settings.previousSetSource)
         assertEquals(90, backup.settings.restWorkingSeconds)
         assertTrue("Rest state must not be exported", !json.contains("restEndsAt"))
+    }
+
+    @Test
+    fun legacyFilesRestoreAsUnassignedWithUnsetLevel() = runTest {
+        val assets = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().context.assets
+        // Re-encoded the captured phone session with the original codecs at 35e8203 and 5d08639.
+        for (file in listOf("phase6-backup.json", "backup-v2.json", "backup-v3.json")) {
+            db.dao().insertGyms(listOf(north))
+            profileStore.save(profileStore.profile.first().copy(trainingLevel = TrainingLevel.BEGINNER))
+            repo.importBackup(assets.open(file).bufferedReader().use { it.readText() })
+            val restored = decodeBackup(repo.exportBackup())
+            assertEquals(4, restored.formatVersion)
+            assertTrue(db.dao().allGyms().isEmpty())
+            assertNull(db.dao().allSessions().single().gymId)
+            assertNull(profileStore.profile.first().trainingLevel)
+            assertEquals("Avery Kamp", restored.profile.name)
+            assertEquals("21cb28e5-1bba-420c-b4c5-177c5b4e5a8f", restored.sessions.single().id)
+            assertEquals(listOf(40.0, 80.0, 80.0), restored.sets.map { it.weightKg })
+            assertEquals(if (file == "phase6-backup.json") null else "LB", restored.exercises.single().weightUnitOverride)
+        }
+    }
+
+    @Test
+    fun assignedAndUnusedGymsSurviveReplacementAndInvalidImportsDoNotWrite() = runTest {
+        val dao = db.dao()
+        val session = dao.allSessions().single()
+        val original = decodeBackup(repo.exportBackup())
+        val named = original.copy(
+            gyms = listOf(BackupGym(north.id, " North "), BackupGym(unused.id, "South")),
+            sessions = original.sessions.map { it.copy(gymId = north.id) },
+            profile = original.profile.copy(trainingLevel = TrainingLevel.ADVANCED),
+        )
+        repo.importBackup(encodeBackup(named))
+        val exported = repo.exportBackup()
+        val backup = decodeBackup(exported)
+        assertEquals(listOf("North", "South"), backup.gyms.map { it.name })
+        assertEquals(north.id, backup.sessions.single().gymId)
+        assertEquals(TrainingLevel.ADVANCED, backup.profile.trainingLevel)
+
+        repo.importBackup(encodeBackup(original))
+        assertTrue(dao.allGyms().isEmpty())
+        repo.importBackup(exported)
+        assertEquals(listOf(north, unused), dao.allGyms())
+        assertEquals(session.copy(gymId = north.id), repo.session(session.id))
+        assertEquals(TrainingLevel.ADVANCED, profileStore.profile.first().trainingLevel)
+
+        val dangling = original.copy(sessions = original.sessions.map { it.copy(gymId = north.id) })
+        val duplicate = original.copy(gyms = listOf(BackupGym(north.id, "Gym"), BackupGym(unused.id, " gym ")))
+        for (invalid in listOf(encodeBackup(dangling), encodeBackup(duplicate), exported.replace("ADVANCED", "EXPERT"))) {
+            assertThrows(BackupException::class.java) { runBlocking { repo.importBackup(invalid) } }
+            assertEquals(backup, decodeBackup(repo.exportBackup()).copy(exportedAt = backup.exportedAt))
+        }
     }
 
     @Test
@@ -178,7 +235,7 @@ class BackupRepositoryTest {
     @Test
     fun newerVersionImportLeavesExistingDataUntouched() = runTest {
         val exported = repo.exportBackup()
-        val newer = exported.replace("\"formatVersion\": 3", "\"formatVersion\": 4")
+        val newer = encodeBackup(decodeBackup(exported).copy(formatVersion = BACKUP_FORMAT_VERSION + 1))
         val before = counts()
 
         val error = assertThrows(BackupException::class.java) { runBlocking { repo.importBackup(newer) } }
@@ -206,7 +263,9 @@ class BackupRepositoryTest {
     @Test
     fun failedInsertRollsBackEveryTableAndPreservesPreferences() = runTest {
         val exported = repo.exportBackup()
-        val before = decodeBackup(exported)
+        db.dao().insertGyms(listOf(north))
+        db.dao().updateSession(db.dao().allSessions().single().copy(gymId = north.id))
+        val before = decodeBackup(repo.exportBackup())
         db.openHelper.writableDatabase.execSQL(
             "CREATE TRIGGER fail_import BEFORE INSERT ON LoggedSet BEGIN SELECT RAISE(ABORT, 'disk write failed'); END",
         )

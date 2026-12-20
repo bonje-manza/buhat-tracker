@@ -11,11 +11,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         Exercise::class,
         Template::class,
         TemplateExercise::class,
+        Gym::class,
         WorkoutSession::class,
         SessionExercise::class,
+        PendingWarmup::class,
         LoggedSet::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -52,6 +54,25 @@ abstract class BuhatDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE SessionExercise ADD COLUMN replacesSessionExerciseId TEXT")
                 db.execSQL("ALTER TABLE LoggedSet ADD COLUMN side TEXT")
                 db.execSQL("CREATE UNIQUE INDEX index_WorkoutSession_importKey ON WorkoutSession(importKey)")
+            }
+        }
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE Gym (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, nameLower TEXT NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX index_Gym_nameLower ON Gym(nameLower)")
+                db.execSQL("ALTER TABLE WorkoutSession ADD COLUMN gymId TEXT REFERENCES Gym(id)")
+                db.execSQL("CREATE INDEX index_WorkoutSession_gymId ON WorkoutSession(gymId)")
+                db.execSQL(
+                    """CREATE TABLE PendingWarmup (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        sessionExerciseId TEXT NOT NULL REFERENCES SessionExercise(id) ON DELETE CASCADE,
+                        position INTEGER NOT NULL, weightKg REAL NOT NULL, reps INTEGER NOT NULL,
+                        rir INTEGER, side TEXT)""",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX index_PendingWarmup_sessionExerciseId_position " +
+                        "ON PendingWarmup(sessionExerciseId, position)",
+                )
             }
         }
     }

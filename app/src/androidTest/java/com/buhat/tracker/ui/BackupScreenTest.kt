@@ -16,6 +16,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.buhat.tracker.BuhatApplication
 import com.buhat.tracker.data.*
+import com.buhat.tracker.data.local.Gym
+import com.buhat.tracker.domain.TrainingLevel
 import com.buhat.tracker.ui.screens.SettingsScreen
 import com.buhat.tracker.ui.theme.BuhatTheme
 import kotlinx.coroutines.CoroutineScope
@@ -85,13 +87,25 @@ class BackupScreenTest {
     )
 
     @Test fun fileRoundTripRequiresConfirmationAndReloadsProfile() {
+        val gym = Gym("00000000-0000-4000-8000-000000000001", "North")
+        val dao = app.container.database.dao()
+        runBlocking {
+            dao.insertGyms(listOf(gym))
+            dao.updateSession(dao.allSessions().single().copy(gymId = gym.id))
+            repo.profileStore.save(repo.profileStore.profile.first().copy(trainingLevel = TrainingLevel.INTERMEDIATE))
+        }
         startScreen()
         click("export-data")
         awaitText("Backup exported.")
         val exported = decodeBackup(file.readText())
+        assertEquals(4, exported.formatVersion)
+        assertEquals(TrainingLevel.INTERMEDIATE, exported.profile.trainingLevel)
+        assertEquals(gym.id, exported.sessions.single().gymId)
+        assertEquals("North", exported.gyms.single().name)
         assertEquals("Avery Kamp", exported.profile.name)
         assertEquals(listOf(40.0, 80.0, 80.0), exported.sets.map { it.weightKg })
         runBlocking {
+            repo.importBackup(captured)
             repo.profileStore.save(Profile("Local profile", null, null, null, null))
             repo.saveExercise(null, "Local only", "Chest", "Machine")
             val endsAt = System.currentTimeMillis() + 60_000
@@ -101,12 +115,16 @@ class BackupScreenTest {
         click("import-data")
         awaitText("1 exercises, 1 templates, 1 workouts, 3 sets.")
         assertEquals("Local profile", runBlocking { repo.profileStore.profile.first().name })
+        assertTrue(runBlocking { dao.allGyms().isEmpty() })
         compose.onNodeWithText("Cancel").performClick()
         assertEquals(2, runBlocking { decodeBackup(repo.exportBackup()).exercises.size })
         click("import-data")
         awaitText("Replace all local data?")
         compose.onNodeWithTag("confirm-import").performClick()
         awaitText("Imported 1 exercises")
+        assertEquals(TrainingLevel.INTERMEDIATE, runBlocking { repo.profileStore.profile.first().trainingLevel })
+        assertEquals(gym.id, runBlocking { dao.allSessions().single().gymId })
+        assertEquals(gym, runBlocking { dao.allGyms().single() })
         assertNull(app.getSystemService(android.app.AlarmManager::class.java).nextAlarmClock)
         assertEquals(exported.copy(exportedAt = 1), runBlocking { decodeBackup(repo.exportBackup()).copy(exportedAt = 1) })
         compose.onNodeWithTag("settings-profile").performScrollTo()
@@ -119,7 +137,7 @@ class BackupScreenTest {
         for ((text, message) in listOf(
             "{}" to "not a Buhat backup",
             captured.take(captured.length / 2) to "corrupt",
-            captured.replace("\"formatVersion\": 1", "\"formatVersion\": 4") to "newer version",
+            encodeBackup(before.copy(formatVersion = BACKUP_FORMAT_VERSION + 1)) to "newer version",
         )) {
             file.writeText(text)
             click("import-data")

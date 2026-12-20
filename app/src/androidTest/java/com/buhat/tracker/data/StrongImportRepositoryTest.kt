@@ -160,6 +160,7 @@ class StrongImportRepositoryTest {
         assertEquals(millis("2026-06-24 08:00:00"), session.startedAt)
         assertEquals(3_600_000L, session.finishedAt!! - session.startedAt)
         assertEquals("strong|2026-06-24 08:00:00|FBEOD", session.importKey)
+        assertNull(session.gymId)
         assertEquals("heavy day", session.note)
 
         val exercises = dao.allSessionExercises().sortedBy { it.position }
@@ -241,6 +242,7 @@ class StrongImportRepositoryTest {
         val exported = repo.exportBackup()
         repo.importBackup(exported)
 
+        assertEquals(StrongImportResult(workouts = 0, skippedDuplicates = 1, sets = 0), repo.importStrong(text, emptyList()))
         val history = repo.history().first().single()
         val exercise = history.exercises.single()
         assertEquals(target, exercise.exerciseId)

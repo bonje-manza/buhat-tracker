@@ -79,7 +79,7 @@ class SettingsScreenTest {
         compose.onNodeWithTag("profile-card").performClick()
         awaitTag("profile-name")
         type("profile-name", "Alex")
-        compose.onNodeWithTag("save-profile").performTouchInput { doubleClick() }
+        compose.onNodeWithTag("save-profile").performScrollTo().performTouchInput { doubleClick() }
         awaitTag("screen-Home")
         compose.onNodeWithTag("screen-Home").assertIsDisplayed()
         awaitText("profile-card-name", "Alex")
@@ -108,7 +108,7 @@ class SettingsScreenTest {
         awaitTag("profile-name")
         type("profile-name", "Alex")
         type("profile-weight", "72")
-        compose.onNodeWithTag("save-profile").performClick()
+        compose.onNodeWithTag("save-profile").performScrollTo().performClick()
         awaitText("profile-card-name", "Alex")
         compose.onNodeWithText("72 kg", useUnmergedTree = true).assertExists()
 
