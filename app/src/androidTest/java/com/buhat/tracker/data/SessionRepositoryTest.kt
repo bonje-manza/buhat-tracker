@@ -1,7 +1,11 @@
 package com.buhat.tracker.data
 
+import android.database.sqlite.SQLiteFullException
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -11,6 +15,8 @@ import com.buhat.tracker.domain.PreviousSetSource
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.domain.TemplateExerciseDraft
+import com.buhat.tracker.domain.nextTarget
+import com.buhat.tracker.domain.sourceSessionFor
 import com.buhat.tracker.domain.sourceSetForPosition
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.junit.After
@@ -71,7 +78,7 @@ class SessionRepositoryTest {
     fun startCopiesTheTemplateIntoSessionSnapshots() = runTest {
         val pushId = premadeTemplateId("Push Day A")
 
-        val sessionId = repo.startSession(pushId)
+        val sessionId = repo.startSession(pushId, null)
 
         val session = repo.session(sessionId)!!
         assertEquals(WorkoutStatus.ACTIVE, session.status)
@@ -95,7 +102,7 @@ class SessionRepositoryTest {
             .open("phase5-bench-session.json").bufferedReader().use { JSONObject(it.readText()) }
         val templateId = fixture.getString("templateIdSnapshot")
         val templateBefore = db.dao().templateExercisesFor(templateId)
-        val sessionId = repo.startSession(templateId)
+        val sessionId = repo.startSession(templateId, null)
         val original = repo.sessionExercises(sessionId).first()
         val capturedSets = fixture.getJSONArray("exercises").getJSONObject(0).getJSONArray("sets")
         for (index in 0 until capturedSets.length()) {
@@ -136,11 +143,11 @@ class SessionRepositoryTest {
 
     @Test
     fun reorderRejectsMissingDuplicateForeignAndExtraIdsWithoutWriting() = runTest {
-        val previous = repo.startSession(premadeTemplateId("Push Day A"))
+        val previous = repo.startSession(premadeTemplateId("Push Day A"), null)
         val foreign = firstExerciseOf(previous)
         repo.logSet(foreign.id, SetType.WORKING, 80.0, 8, 2)
         repo.finishSession(previous)
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val ids = repo.sessionExercises(sessionId).first().map { it.id }
         val before = db.dao().allSessionExercises()
         val invalidLists = listOf(
@@ -156,7 +163,7 @@ class SessionRepositoryTest {
 
     @Test
     fun reorderRejectsFinishedAndMissingSessionsWithoutWriting() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         repo.logSet(firstExerciseOf(sessionId).id, SetType.WORKING, 80.0, 8, 2)
         repo.finishSession(sessionId)
         val before = db.dao().allSessionExercises()
@@ -170,7 +177,7 @@ class SessionRepositoryTest {
 
     @Test
     fun reorderRollsBackEveryPositionWhenAWriteFails() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val before = repo.sessionExercises(sessionId).first()
         db.openHelper.writableDatabase.execSQL(
             "CREATE TRIGGER fail_reorder BEFORE UPDATE OF position ON SessionExercise " +
@@ -187,7 +194,7 @@ class SessionRepositoryTest {
 
     @Test
     fun finishWaitsForAnInFlightReorder() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val original = repo.sessionExercises(sessionId).first()
         repo.logSet(original[0].id, SetType.WORKING, 80.0, 8, 2)
         val reordering = launch {
@@ -216,7 +223,7 @@ class SessionRepositoryTest {
                 TemplateExerciseDraft(fly, "Cable Fly", 3, 10, 12, null),
             ),
         )
-        val sessionId = repo.startSession(templateId)
+        val sessionId = repo.startSession(templateId, null)
 
         repo.saveTemplate(
             templateId,
@@ -232,10 +239,10 @@ class SessionRepositoryTest {
 
     @Test
     fun onlyOneSessionCanBeActiveAtATime() = runTest {
-        val first = repo.startSession(premadeTemplateId("Push Day A"))
+        val first = repo.startSession(premadeTemplateId("Push Day A"), null)
 
         val error = try {
-            repo.startSession(premadeTemplateId("Pull Day A"))
+            repo.startSession(premadeTemplateId("Pull Day A"), null)
             null
         } catch (e: ActiveSessionException) {
             e
@@ -247,7 +254,7 @@ class SessionRepositoryTest {
 
     @Test
     fun loggingWarmupWorkingAndFailureKeepsTapOrderAndWorkingPositions() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
 
         repo.logSet(bench.id, SetType.WARMUP, weightKg = 40.0, reps = 10, rir = 4)
@@ -264,7 +271,7 @@ class SessionRepositoryTest {
 
     @Test
     fun loggedSidesAreStoredInCompletionOrderAndRestStartsAfterEach() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
 
         repo.logSet(bench.id, SetType.WORKING, weightKg = 40.0, reps = 8, rir = 2, side = SetSide.LEFT)
@@ -285,7 +292,7 @@ class SessionRepositoryTest {
 
     @Test
     fun correctingASideKeepsTheWorkingIndex() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
         repo.logSet(bench.id, SetType.WORKING, weightKg = 40.0, reps = 8, rir = 2, side = SetSide.LEFT)
         repo.logSet(bench.id, SetType.WORKING, weightKg = 20.0, reps = 8, rir = 2, side = SetSide.LEFT)
@@ -300,7 +307,7 @@ class SessionRepositoryTest {
 
     @Test
     fun logSetRejectsOutOfRangeValues() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
 
         val error = try {
@@ -316,7 +323,7 @@ class SessionRepositoryTest {
 
     @Test
     fun logSetRejectsANonFiniteWeightBeforeStoringTheSetOrStartingARest() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
 
         val error = try {
@@ -334,7 +341,7 @@ class SessionRepositoryTest {
 
     @Test
     fun finishingWritesAFinishedSessionAndClearsTheActiveOne() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
         repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
 
@@ -348,7 +355,7 @@ class SessionRepositoryTest {
 
     @Test
     fun finishingWithOnlyWarmupsIsRefused() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
         repo.logSet(bench.id, SetType.WARMUP, weightKg = 40.0, reps = 10, rir = 4)
 
@@ -365,7 +372,7 @@ class SessionRepositoryTest {
 
     @Test
     fun discardingRemovesTheSessionExercisesAndSets() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
         repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
 
@@ -378,7 +385,7 @@ class SessionRepositoryTest {
 
     @Test
     fun aFreshRepositoryStillSeesTheActiveSessionAndItsSets() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
         repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
 
@@ -396,13 +403,13 @@ class SessionRepositoryTest {
     @Test
     fun historyCarriesFinishedSessionsOnlyGroupedWithTheirSets() = runTest {
         val benchExerciseId = seededId("exercise", "Bench Press")
-        val finished = repo.startSession(premadeTemplateId("Push Day A"))
+        val finished = repo.startSession(premadeTemplateId("Push Day A"), null)
         val firstBench = firstExerciseOf(finished)
         repo.logSet(firstBench.id, SetType.WARMUP, weightKg = 40.0, reps = 10, rir = 4)
         repo.logSet(firstBench.id, SetType.WORKING, weightKg = 80.0, reps = 10, rir = 2)
         repo.finishSession(finished)
 
-        val active = repo.startSession(premadeTemplateId("Push Day A"))
+        val active = repo.startSession(premadeTemplateId("Push Day A"), null)
         repo.logSet(firstExerciseOf(active).id, SetType.WORKING, weightKg = 90.0, reps = 5, rir = 1)
 
         val history = repo.historyForExercise(benchExerciseId).first()
@@ -422,7 +429,7 @@ class SessionRepositoryTest {
 
     @Test
     fun addingAnExerciseAppendsItAndMarksTheSessionDirty() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
 
         val addedId = repo.addSessionExercise(
             sessionId = sessionId,
@@ -451,7 +458,7 @@ class SessionRepositoryTest {
 
     @Test
     fun editingPrescriptionsKeepsLoggedSetsAndWorkingIndices() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
         repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
         repo.logSet(bench.id, SetType.WORKING, 80.0, 7, 2)
@@ -471,7 +478,7 @@ class SessionRepositoryTest {
 
     @Test
     fun removingAnUnloggedExerciseRenumbersPositionsAndRejectsLoggedRows() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val incline = repo.sessionExercises(sessionId).first().single {
             it.exerciseNameSnapshot == "Incline Dumbbell Press"
         }
@@ -493,7 +500,7 @@ class SessionRepositoryTest {
 
     @Test
     fun removingAReplacedOriginalClearsTheDanglingLink() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
         val benchSet = repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
         val replacementId = repo.replaceSessionExercise(bench.id, seededId("exercise", "Seated Cable Row"))
@@ -513,7 +520,7 @@ class SessionRepositoryTest {
 
     @Test
     fun workoutNoteValidatesBeforeChangingOnlyItsOccurrence() = runTest {
-        val session = repo.startSession(premadeTemplateId("Push Day A"))
+        val session = repo.startSession(premadeTemplateId("Push Day A"), null)
         val (bench, incline) = repo.sessionExercises(session).first()
         repo.saveExercisePreferences(bench.exerciseId, null, null, "Keep elbows tucked", false)
         repo.saveSessionExerciseNote(incline.id, "Lowered the bench")
@@ -536,7 +543,7 @@ class SessionRepositoryTest {
     @Test
     fun finishSerializesWithNoteSaveAndRejectsLateChanges() = runTest {
         val template = premadeTemplateId("Push Day A")
-        val session = repo.startSession(template)
+        val session = repo.startSession(template, null)
         val bench = firstExerciseOf(session)
         repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
         val save = launch { repo.saveSessionExerciseNote(bench.id, "Last rep paused") }
@@ -546,12 +553,12 @@ class SessionRepositoryTest {
         assertTrue(runCatching { repo.saveSessionExerciseNote(bench.id, "Too late") }
             .exceptionOrNull() is SessionValidationException)
         assertEquals("Last rep paused", repo.finishedWorkout(session).first()!!.exercises.first().note)
-        assertNull(firstExerciseOf(repo.startSession(template)).note)
+        assertNull(firstExerciseOf(repo.startSession(template, null)).note)
     }
 
     @Test
     fun noteSaveRejectsARowWhoseExerciseChanged() = runTest {
-        val session = repo.startSession(premadeTemplateId("Push Day A"))
+        val session = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(session)
         repo.replaceSessionExercise(bench.id, seededId("exercise", "Seated Cable Row"))
 
@@ -564,7 +571,7 @@ class SessionRepositoryTest {
 
     @Test
     fun staleNoteConfirmationCannotApplyToAReplacedRow() = runTest {
-        val session = repo.startSession(premadeTemplateId("Push Day A"))
+        val session = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(session)
         repo.saveSessionExerciseNote(bench.id, "Grip slipped")
         val stale = runCatching {
@@ -581,7 +588,7 @@ class SessionRepositoryTest {
 
     @Test
     fun unconfirmedReplacementPreservesTheNotedOccurrence() = runTest {
-        val session = repo.startSession(premadeTemplateId("Push Day A"))
+        val session = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(session).copy(note = "Grip slipped today")
         db.dao().updateSessionExercise(bench)
 
@@ -595,7 +602,7 @@ class SessionRepositoryTest {
 
     @Test
     fun replacingAfterSetsInsertsALinkedRowAndKeepsOriginalSets() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
         repo.saveSessionExerciseNote(bench.id, "Grip slipped")
         repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
@@ -632,7 +639,7 @@ class SessionRepositoryTest {
 
     @Test
     fun replacingBeforeAnySetsUpdatesTheRowInPlace() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
 
         val replacementId = repo.replaceSessionExercise(bench.id, seededId("exercise", "Seated Cable Row"))
@@ -649,7 +656,7 @@ class SessionRepositoryTest {
 
     @Test
     fun structureOperationsRejectDuplicatesAndInactiveSessions() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val rows = repo.sessionExercises(sessionId).first()
         val bench = rows.first()
         val incline = rows[1]
@@ -685,7 +692,7 @@ class SessionRepositoryTest {
         val pushId = premadeTemplateId("Push Day A")
         val templateBefore = db.dao().templateExercisesFor(pushId)
         val templatesBefore = db.dao().allTemplates()
-        val sessionId = repo.startSession(pushId)
+        val sessionId = repo.startSession(pushId, null)
         val rows = repo.sessionExercises(sessionId).first()
         repo.reorderSessionExercises(sessionId, listOf(rows[2].id, rows[0].id, rows[1].id))
         repo.editSessionExercise(rows[1].id, workingSets = 4, repMin = 6, repMax = 8, targetRir = 1)
@@ -711,7 +718,7 @@ class SessionRepositoryTest {
                 TemplateExerciseDraft(seededId("exercise", "Seated Cable Row"), "Seated Cable Row", 4, 8, 12, null),
             ),
         )
-        val sessionId = repo.startSession(templateId)
+        val sessionId = repo.startSession(templateId, null)
         val rows = repo.sessionExercises(sessionId).first()
         repo.removeSessionExercise(rows[1].id)
         repo.addSessionExercise(sessionId, seededId("exercise", "Cable Fly"), 5, 10, 15, 0)
@@ -738,7 +745,7 @@ class SessionRepositoryTest {
         val pushId = premadeTemplateId("Push Day A")
         val premadeBefore = db.dao().templateExercisesFor(pushId)
 
-        val firstSession = repo.startSession(pushId)
+        val firstSession = repo.startSession(pushId, null)
         val firstBench = firstExerciseOf(firstSession)
         repo.editSessionExercise(firstBench.id, workingSets = 4, repMin = 6, repMax = 8, targetRir = 0)
         repo.logSet(firstBench.id, SetType.WORKING, 80.0, 8, 2)
@@ -755,7 +762,7 @@ class SessionRepositoryTest {
         assertEquals(listOf(4, 3, 3), copyRows.map { it.workingSets })
         assertEquals(0, copyRows.first().targetRir)
 
-        val secondSession = repo.startSession(pushId)
+        val secondSession = repo.startSession(pushId, null)
         val secondRows = repo.sessionExercises(secondSession).first()
         repo.logSet(secondRows.first().id, SetType.WORKING, 80.0, 8, 2)
         repo.removeSessionExercise(secondRows.last().id)
@@ -776,7 +783,7 @@ class SessionRepositoryTest {
             "Deleted Soon",
             listOf(TemplateExerciseDraft(bench, "Bench Press", 3, 6, 8, null)),
         )
-        val sessionId = repo.startSession(templateId)
+        val sessionId = repo.startSession(templateId, null)
         val row = firstExerciseOf(sessionId)
         repo.deleteTemplate(templateId)
         repo.editSessionExercise(row.id, workingSets = 5, repMin = 8, repMax = 10, targetRir = 1)
@@ -798,7 +805,7 @@ class SessionRepositoryTest {
             "Deleted Soon",
             listOf(TemplateExerciseDraft(bench, "Bench Press", 3, 6, 8, null)),
         )
-        val sessionId = repo.startSession(templateId)
+        val sessionId = repo.startSession(templateId, null)
         val row = firstExerciseOf(sessionId)
         repo.deleteTemplate(templateId)
         val replacementId = repo.saveTemplate(
@@ -826,7 +833,7 @@ class SessionRepositoryTest {
     @Test
     fun finishUpdateTemplateExcludesReplacedRows() = runTest {
         val pushId = premadeTemplateId("Push Day A")
-        val sessionId = repo.startSession(pushId)
+        val sessionId = repo.startSession(pushId, null)
         val bench = firstExerciseOf(sessionId)
         repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
         val replacementId = repo.replaceSessionExercise(bench.id, seededId("exercise", "Seated Cable Row"))
@@ -848,7 +855,7 @@ class SessionRepositoryTest {
         val pushId = premadeTemplateId("Push Day A")
         val templatesBefore = db.dao().allTemplates()
         val templateRowsBefore = db.dao().allTemplateExercises()
-        val sessionId = repo.startSession(pushId)
+        val sessionId = repo.startSession(pushId, null)
         val bench = firstExerciseOf(sessionId)
         repo.editSessionExercise(bench.id, workingSets = 4, repMin = 6, repMax = 8, targetRir = null)
         repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
@@ -879,7 +886,7 @@ class SessionRepositoryTest {
         val pushId = premadeTemplateId("Push Day A")
         val templatesBefore = db.dao().allTemplates()
         val rowsBefore = db.dao().allTemplateExercises()
-        val sessionId = repo.startSession(pushId)
+        val sessionId = repo.startSession(pushId, null)
         repo.logSet(firstExerciseOf(sessionId).id, SetType.WORKING, 80.0, 8, 2)
 
         repo.finishSession(sessionId)
@@ -891,7 +898,7 @@ class SessionRepositoryTest {
 
     @Test
     fun finishingTwiceDoesNotCopyTheTemplateAgain() = runTest {
-        val sessionId = repo.startSession(premadeTemplateId("Push Day A"))
+        val sessionId = repo.startSession(premadeTemplateId("Push Day A"), null)
         val bench = firstExerciseOf(sessionId)
         repo.editSessionExercise(bench.id, workingSets = 4, repMin = 6, repMax = 8, targetRir = null)
         repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
@@ -907,6 +914,145 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun savedGymsValidateNamesAndOrderByLastWorkoutStart() = runTest {
+        val north = repo.createGym("  North ")
+        val south = repo.createGym("South")
+        for (name in listOf(" ", " unASSIGNED ", "NORTH", "x".repeat(201))) {
+            assertTrue(runCatching { repo.createGym(name) }.exceptionOrNull() is SessionValidationException)
+        }
+        assertEquals(listOf("North", "South"), repo.observeGyms().first().map { it.name })
+        val template = premadeTemplateId("Push Day A")
+        val first = repo.startSession(template, north)
+        repo.logSet(firstExerciseOf(first).id, SetType.WORKING, 80.0, 10, 2)
+        repo.finishSession(first)
+        db.dao().updateSession(repo.session(first)!!.copy(startedAt = 1L))
+        val second = repo.startSession(template, south)
+        assertEquals(south, repo.activeSession().first()!!.gymId)
+        assertEquals(listOf(south, north), repo.observeGyms().first().map { it.id })
+        repo.discardSession(second)
+        assertEquals(listOf(north, south), repo.observeGyms().first().map { it.id })
+    }
+
+    @Test
+    fun replacementRechecksSessionAndGymAndRollsBackIgnoredExerciseInsert() = runTest {
+        val template = premadeTemplateId("Push Day A")
+        val north = repo.createGym("North")
+        val id = repo.startSession(template, north)
+        val bench = firstExerciseOf(id)
+        val setId = repo.logSet(bench.id, SetType.WORKING, 80.0, 10, 2)
+        val rest = repo.settingsStore.settings.first().restEndsAt
+        assertNotNull(rest)
+        suspend fun rejected(activeId: String, gymId: String?) {
+            val failure = runCatching { repo.startSession(template, gymId, replaceSessionId = activeId) }.exceptionOrNull()
+            assertTrue(failure is SessionValidationException)
+            assertEquals(id, repo.activeSession().first()!!.id)
+            assertEquals(setId, repo.loggedSets(bench.id).first().single().id)
+            assertEquals(rest, repo.settingsStore.settings.first().restEndsAt)
+        }
+        rejected("stale", north)
+        rejected(id, "missing")
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER skip_row BEFORE INSERT ON SessionExercise WHEN NEW.position = 2 BEGIN SELECT RAISE(IGNORE); END",
+        )
+        rejected(id, null)
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER skip_row")
+        val newId = repo.startSession(template, null, replaceSessionId = id)
+        assertNull(repo.session(id))
+        assertEquals(newId, repo.activeSession().first()!!.id)
+        assertNull(repo.activeSession().first()!!.gymId)
+        assertNull(repo.settingsStore.settings.first().restEndsAt)
+        assertTrue(runCatching { repo.startSession(template, north, replaceSessionId = id) }.isFailure)
+        assertEquals(newId, repo.activeSession().first()!!.id)
+    }
+
+    @Test
+    fun failedReplacementCommitKeepsTheRestDeadline() = runTest {
+        // Fail only at the SQLite commit boundary, after every replacement insert succeeded.
+        var replacing = false
+        val builder = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), BuhatDatabase::class.java)
+        db.close()
+        db = builder.openHelperFactory { config ->
+            val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+            object : SupportSQLiteOpenHelper by helper {
+                override val writableDatabase: SupportSQLiteDatabase
+                    get() {
+                        val sql = helper.writableDatabase
+                        return object : SupportSQLiteDatabase by sql {
+                            override fun setTransactionSuccessful() {
+                                if (replacing && runBlocking { repo.settingsStore.settings.first().restEndsAt } == null) {
+                                    replacing = false
+                                    throw SQLiteFullException()
+                                }
+                                sql.setTransactionSuccessful()
+                            }
+                        }
+                    }
+            }
+        }.build()
+        repo.settingsStore.clearAll()
+        repo = BuhatRepository(db, repo.settingsStore, repo.profileStore)
+        repo.seedIfNeeded()
+        val template = premadeTemplateId("Push Day A")
+        val id = repo.startSession(template, null)
+        repo.logSet(firstExerciseOf(id).id, SetType.WORKING, 80.0, 10, 2)
+        val rest = requireNotNull(repo.settingsStore.settings.first().restEndsAt)
+        replacing = true
+        val failure = runCatching { repo.startSession(template, null, replaceSessionId = id) }.exceptionOrNull()
+        assertTrue(failure is SQLiteFullException)
+        assertEquals(rest, repo.settingsStore.settings.first().restEndsAt)
+        assertEquals(id, repo.activeSession().first()!!.id)
+    }
+
+    @Test
+    fun anyWorkoutBreaksTiedCandidateTimesByNewestSessionId() = runTest {
+        val bench = seededId("exercise", "Bench Press")
+        val push = premadeTemplateId("Push Day A")
+        val other = repo.saveTemplate(null, "Bench", listOf(TemplateExerciseDraft(bench, "Bench", 3, 6, 10)))
+        val ids = listOf(push, other).map { template ->
+            val id = repo.startSession(template, null)
+            repo.logSet(firstExerciseOf(id).id, SetType.WORKING, 80.0, 10, 2)
+            repo.finishSession(id)
+            db.dao().updateSession(repo.session(id)!!.copy(startedAt = 1_000, finishedAt = 2_000))
+            id
+        }
+        val template = repo.session(ids.min())!!.templateIdSnapshot
+        val rows = repo.latestHistoryForExercise(bench, template, null).first()
+        assertEquals(ids.max(), sourceSessionFor(rows, bench, PreviousSetSource.ANY_WORKOUT, template)!!.id)
+    }
+
+    @Test
+    fun gymHistoryKeepsBothSourcesAndFallsBackOnlyAtThatGym() = runTest {
+        val bench = seededId("exercise", "Bench Press")
+        val push = premadeTemplateId("Push Day A")
+        val other = repo.saveTemplate(null, "Bench", listOf(TemplateExerciseDraft(bench, "Bench", 3, 6, 10)))
+        val north = repo.createGym("North")
+        val south = repo.createGym("South")
+        suspend fun finish(template: String, gym: String?, weight: Double, time: Long) {
+            val id = repo.startSession(template, gym)
+            repo.logSet(firstExerciseOf(id).id, SetType.WORKING, weight, 10, 2)
+            repo.finishSession(id)
+            db.dao().updateSession(repo.session(id)!!.copy(startedAt = time - 1, finishedAt = time))
+        }
+        finish(push, north, 80.0, 1_000)
+        finish(other, north, 70.0, 2_000)
+        finish(push, south, 100.0, 3_000)
+        finish(push, null, 110.0, 4_000)
+
+        val rows = repo.latestHistoryForExercise(bench, push, north).first()
+        val same = sourceSetForPosition(rows, bench, 1, PreviousSetSource.SAME_TEMPLATE, push)
+        val target = nextTarget(same, 6, 10)
+        // North reached 10 reps: 80 + 2.5 kg, restart at 6.
+        assertEquals(82.5, target.weightKg!!, 0.0)
+        assertEquals(6, target.reps)
+        assertEquals(70.0, sourceSetForPosition(rows, bench, 1, PreviousSetSource.ANY_WORKOUT, push)!!.weightKg, 0.0)
+        val fallback = repo.latestHistoryForExercise(bench, "unused", north).first()
+        assertEquals(70.0, sourceSetForPosition(fallback, bench, 1, PreviousSetSource.SAME_TEMPLATE, "unused")!!.weightKg, 0.0)
+        assertEquals(listOf(north, north), rows.map { it.gymId })
+        assertTrue(repo.latestHistoryForExercise(bench, push, repo.createGym("West")).first().isEmpty())
+        assertEquals(listOf(north, north, south, null), repo.historyForExercise(bench).first().map { it.gymId })
+    }
+
+    @Test
     fun boundedHistoryFeedsBothProgressionSources() = runTest {
         val bench = seededId("exercise", "Bench Press")
         val pushId = premadeTemplateId("Push Day A")
@@ -917,7 +1063,7 @@ class SessionRepositoryTest {
         )
 
         suspend fun finish(templateId: String, weightKg: Double, finishedAt: Long): String {
-            val sessionId = repo.startSession(templateId)
+            val sessionId = repo.startSession(templateId, null)
             val benchRow = firstExerciseOf(sessionId)
             repo.logSet(benchRow.id, SetType.WORKING, weightKg = weightKg, reps = 8, rir = 2)
             repo.finishSession(sessionId)
@@ -932,7 +1078,7 @@ class SessionRepositoryTest {
         val middle = finish(pushId, weightKg = 85.0, finishedAt = 2_000)
         val newest = finish(benchOnlyId, weightKg = 90.0, finishedAt = 3_000)
 
-        val history = repo.latestHistoryForExercise(bench, pushId).first()
+        val history = repo.latestHistoryForExercise(bench, pushId, null).first()
 
         assertEquals(listOf(middle, newest), history.map { it.id })
         assertTrue(oldest !in history.map { it.id })

@@ -42,16 +42,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.buhat.tracker.data.ActiveSessionException
 import com.buhat.tracker.data.BuhatRepository
-import com.buhat.tracker.data.SessionValidationException
 import com.buhat.tracker.data.TemplateCard
+import com.buhat.tracker.data.local.Gym
+import com.buhat.tracker.data.local.WorkoutSession
+import com.buhat.tracker.data.local.WorkoutStatus
 import com.buhat.tracker.timer.RestTimer
 import com.buhat.tracker.ui.components.BuhatCard
 import com.buhat.tracker.ui.components.BuhatEmptyState
 import com.buhat.tracker.ui.components.BuhatPill
 import com.buhat.tracker.ui.components.BuhatSegmentedControl
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private data class WorkoutsData(val cards: List<TemplateCard>, val latest: WorkoutSession?, val gyms: List<Gym>)
 
 @Composable
 fun WorkoutsScreen(
@@ -62,11 +68,18 @@ fun WorkoutsScreen(
     onOpenLibrary: () -> Unit,
     onOpenActive: () -> Unit,
 ) {
-    val cards by remember(repository) { repository.templateCards() }
-        .collectAsState(emptyList())
+    var attempt by remember { mutableStateOf(0) }
+    var loadFailed by remember { mutableStateOf(false) }
+    val data by remember(repository, attempt) {
+        combine(repository.templateCards(), repository.currentOrLastWorkout(), repository.observeGyms(), ::WorkoutsData)
+            .catch { loadFailed = true }
+    }.collectAsState(null)
+    val cards = data?.cards.orEmpty()
     var filter by rememberSaveable { mutableStateOf(0) }
     var pendingDelete by remember { mutableStateOf<TemplateCard?>(null) }
     var startConflict by remember { mutableStateOf<Pair<String, TemplateCard>?>(null) }
+    var startTemplateId by rememberSaveable { mutableStateOf<String?>(null) }
+    var replaceId by rememberSaveable { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var duplicatingIds by remember { mutableStateOf(emptySet<String>()) }
     val scope = rememberCoroutineScope()
@@ -123,7 +136,14 @@ fun WorkoutsScreen(
             onSelect = { filter = it },
         )
         Spacer(Modifier.height(16.dp))
-        if (filtered.isEmpty()) {
+        if (loadFailed) {
+            Text("Could not load workouts.", color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = { loadFailed = false; attempt++ }, modifier = Modifier.testTag("workouts-retry")) {
+                Text("Retry")
+            }
+        } else if (data == null) {
+            Text("Loading workouts…")
+        } else if (filtered.isEmpty()) {
             BuhatEmptyState(
                 title = if (filter == 2) "No custom templates" else "No templates",
                 message = if (filter == 2) {
@@ -139,16 +159,10 @@ fun WorkoutsScreen(
                 duplicating = card.template.id in duplicatingIds,
                 onEdit = { onEditTemplate(card.template.id) },
                 onStart = {
-                    scope.launch {
-                        try {
-                            repository.startSession(card.template.id)
-                            onOpenActive()
-                        } catch (e: ActiveSessionException) {
-                            startConflict = e.sessionId to card
-                        } catch (e: SessionValidationException) {
-                            error = e.message
-                        }
-                    }
+                    error = null
+                    val activeId = data?.latest?.takeIf { it.status == WorkoutStatus.ACTIVE }?.id
+                    if (activeId == null) startTemplateId = card.template.id
+                    else startConflict = activeId to card
                 },
                 onDuplicate = {
                     // Keyed by template id, not the menu: one source cannot start a second copy write.
@@ -223,18 +237,8 @@ fun WorkoutsScreen(
                 TextButton(
                     onClick = {
                         startConflict = null
-                        scope.launch {
-                            withContext(NonCancellable) {
-                                repository.discardSession(activeId)
-                                restTimer.cancel()
-                            }
-                            try {
-                                repository.startSession(card.template.id)
-                                onOpenActive()
-                            } catch (e: Exception) {
-                                error = e.message
-                            }
-                        }
+                        replaceId = activeId
+                        startTemplateId = card.template.id
                     },
                     modifier = Modifier.testTag("discard-and-start"),
                 ) {
@@ -242,6 +246,34 @@ fun WorkoutsScreen(
                 }
             },
         )
+    }
+
+    startTemplateId?.let { templateId ->
+        fun closePicker() {
+            startTemplateId = null
+            replaceId = null
+        }
+        val loaded = data ?: return@let
+        GymPickerDialog(repository, loaded.gyms, onDismiss = { closePicker() },
+            unassignedFirst = loaded.latest != null && loaded.latest.gymId == null) { gymId ->
+            try {
+                withContext(NonCancellable) {
+                    repository.startSession(templateId, gymId, replaceId)
+                    if (replaceId != null) {
+                        try {
+                            restTimer.cancel()
+                        } catch (_: Exception) {
+                            // The workout is saved. Active retries cleanup on seeing the cleared deadline.
+                        }
+                    }
+                }
+                closePicker()
+                onOpenActive()
+            } catch (e: ActiveSessionException) {
+                closePicker()
+                cards.firstOrNull { it.template.id == templateId }?.let { startConflict = e.sessionId to it }
+            }
+        }
     }
 }
 

@@ -49,7 +49,7 @@ class SetEditTest {
     }
 
     private suspend fun threeWorkingSets(): Pair<String, String> {
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val bench = repo.sessionExercises(sessionId).first().first()
         repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 10, rir = 2)
         repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 9, rir = 2)
@@ -83,7 +83,7 @@ class SetEditTest {
 
     @Test
     fun retypingAWarmupToWorkingAppendsItToThePositionSequence() = runTest {
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val bench = repo.sessionExercises(sessionId).first().first()
         repo.logSet(bench.id, SetType.WARMUP, weightKg = 40.0, reps = 10, rir = 4)
         repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)

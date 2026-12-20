@@ -33,7 +33,7 @@ class PrRecomputeTest {
     private suspend fun recordSet(weightKg: Double, reps: Int, daysAgo: Int = 0): Pair<String, String> {
         val repo = container.repository
         val dao = container.database.dao()
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val setId = repo.logSet(repo.sessionExercises(sessionId).first().first().id, SetType.WORKING, weightKg, reps, 2)
         repo.finishSession(sessionId)
         if (daysAgo > 0) {

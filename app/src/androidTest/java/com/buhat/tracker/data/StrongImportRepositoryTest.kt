@@ -176,7 +176,7 @@ class StrongImportRepositoryTest {
     }
 
     @Test
-    fun reimportingTheSameTextImportsNothing() = runTest {
+    fun reimportAfterGymCorrectionsPreservesIdentitiesNotesAndSets() = runTest {
         val text = twoWorkoutCsv()
         val mappings = listOf(
             StrongMapping(
@@ -186,6 +186,11 @@ class StrongImportRepositoryTest {
         )
         repo.importStrong(text, mappings)
         val before = counts()
+        val sessions = repo.history().first()
+        val north = repo.createGym("North")
+        val south = repo.createGym("South")
+        repo.assignGym(sessions.map { it.id }.toSet(), north)
+        repo.assignGym(setOf(sessions.last().id), south)
 
         val preview = repo.previewStrongImport(text)
         val result = repo.importStrong(text, mappings)
@@ -194,6 +199,7 @@ class StrongImportRepositoryTest {
         assertEquals(2, preview.skippedDuplicates)
         assertEquals(StrongImportResult(workouts = 0, skippedDuplicates = 2, sets = 0), result)
         assertEquals(before, counts())
+        assertEquals(listOf(sessions.first().copy(gymId = north), sessions.last().copy(gymId = south)), repo.history().first())
     }
 
     @Test
@@ -358,7 +364,7 @@ class StrongImportRepositoryTest {
 
     @Test
     fun activeWorkoutBlocksPreviewAndImport() = runTest {
-        repo.startSession(seededId("template", "Push Day A"))
+        repo.startSession(seededId("template", "Push Day A"), null)
         val text = twoWorkoutCsv()
 
         val previewError = assertThrows(StrongCsvException::class.java) {

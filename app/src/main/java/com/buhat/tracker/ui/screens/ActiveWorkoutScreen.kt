@@ -240,6 +240,7 @@ private fun ActiveSession(
     val exercises by remember(session.id) { repository.sessionExercises(session.id) }
         .collectAsState(emptyList())
     val library by remember(repository) { repository.exercises() }.collectAsState(emptyList())
+    val gyms by remember(repository) { repository.observeGyms() }.collectAsState(null)
     var selectedId by rememberSaveable(session.id) { mutableStateOf<String?>(null) }
     val selected = exercises.firstOrNull { it.id == selectedId } ?: exercises.firstOrNull()
     val settingsResult by remember(repository) { repository.settingsStore.settings }
@@ -256,10 +257,11 @@ private fun ActiveSession(
     val sets by remember(selected?.id) {
         selected?.let { repository.loggedSets(it.id) } ?: flowOf(emptyList())
     }.collectAsState(emptyList())
-    val history by remember(selected?.exerciseId, session.templateIdSnapshot) {
-        selected?.let { repository.latestHistoryForExercise(it.exerciseId, session.templateIdSnapshot) }
+    val candidates by remember(selected?.exerciseId, session.templateIdSnapshot, session.gymId) {
+        selected?.let { repository.latestHistoryForExercise(it.exerciseId, session.templateIdSnapshot, session.gymId) }
             ?: flowOf(emptyList())
     }.collectAsState(emptyList())
+    val history = candidates.takeIf { it.firstOrNull()?.gymId == session.gymId }.orEmpty()
 
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var elapsedNow by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -505,7 +507,8 @@ private fun ActiveSession(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
-                text = "Template",
+                text = gyms?.gymName(session.gymId) ?: "Loading gym…",
+                modifier = Modifier.testTag("active-gym"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )

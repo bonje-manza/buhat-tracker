@@ -41,4 +41,5 @@ data class HistorySession(
     val note: String? = null,
     val importKey: String? = null,
     val startedAt: Long = finishedAt,
+    val gymId: String? = null,
 )

@@ -97,7 +97,7 @@ class BackupRepositoryTest {
                 restIncrementSeconds = 10,
             ),
         )
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val firstExercise = repo.sessionExercises(sessionId).first().first()
         repo.logSet(firstExercise.id, SetType.WARMUP, weightKg = 40.0, reps = 10, rir = null)
         repo.logSet(firstExercise.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
@@ -246,7 +246,7 @@ class BackupRepositoryTest {
 
     @Test
     fun activeSessionBlocksExportAndImport() = runTest {
-        val activeId = repo.startSession(seededId("template", "Pull Day A"))
+        val activeId = repo.startSession(seededId("template", "Pull Day A"), null)
         val before = counts()
 
         val exportError = assertThrows(BackupException::class.java) { runBlocking { repo.exportBackup() } }
@@ -285,7 +285,7 @@ class BackupRepositoryTest {
             val template = r.saveTemplate(null, "Belt Day", listOf(
                 TemplateExerciseDraft(exerciseId = exercise, workingSets = 3, repMin = 6, repMax = 10, targetRir = 2),
             ))
-            val session = r.startSession(template)
+            val session = r.startSession(template, null)
             val row = r.sessionExercises(session).first().single()
             r.logSet(row.id, SetType.WARMUP, 40.0, 10, null)
             r.logSet(row.id, SetType.WORKING, 80.0, 10, 2)
@@ -339,7 +339,7 @@ class BackupRepositoryTest {
 
     @Test
     fun nativeOccurrenceNotesRoundTripWithoutAffectingOtherWorkoutsOrCues() = runTest {
-        val session = repo.startSession(seededId("template", "Push Day A"))
+        val session = repo.startSession(seededId("template", "Push Day A"), null)
         val (bench, incline) = repo.sessionExercises(session).first()
         repo.saveExercisePreferences(bench.exerciseId, null, null, "Keep elbows tucked", false)
         repo.saveSessionExerciseNote(bench.id, "Grip slipped")
@@ -400,7 +400,7 @@ class BackupRepositoryTest {
         val histories = listOf(
             repo.history().first(),
             repo.historyForExercise(exercise.id).first(),
-            repo.latestHistoryForExercise(exercise.id, session.templateIdSnapshot).first(),
+            repo.latestHistoryForExercise(exercise.id, session.templateIdSnapshot, session.gymId).first(),
             repo.homeDashboard(requireNotNull(session.finishedAt)).first().window,
         )
         for (sessions in histories) {

@@ -33,6 +33,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.buhat.tracker.BuhatApplication
 import com.buhat.tracker.MainActivity
 import com.buhat.tracker.data.seededId
+import com.buhat.tracker.data.local.Gym
 import com.buhat.tracker.domain.PreviousSetSource
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
@@ -86,13 +87,15 @@ class ActiveWorkoutTest {
         compose.onNodeWithTag("tab-Workouts").performClick()
         awaitTag("start-workout-Push Day A")
         compose.onNodeWithTag("start-workout-Push Day A").performClick()
+        awaitTag("gym-choice-unassigned")
+        compose.onNodeWithTag("gym-choice-unassigned").performClick()
         awaitTag("weight-input")
     }
 
     /** Captured fixture: the user's last Bench Press session was 80 kg for 10, 9, 8 reps. */
     private fun seedPreviousBenchSession() = runBlocking {
         val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
-        val session = repo.startSession(seededId("template", "Push Day A"))
+        val session = repo.startSession(seededId("template", "Push Day A"), null)
         val bench = repo.sessionExercises(session).first().first()
         repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 10, rir = 2)
         repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 9, rir = 2)
@@ -179,7 +182,7 @@ class ActiveWorkoutTest {
     fun storedRirFiveRendersAsFourPlusInTheLoggedRow() {
         runBlocking {
             val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
-            val session = repo.startSession(seededId("template", "Push Day A"))
+            val session = repo.startSession(seededId("template", "Push Day A"), null)
             val bench = repo.sessionExercises(session).first().first()
             repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 5)
         }
@@ -206,7 +209,7 @@ class ActiveWorkoutTest {
                     ),
                 ),
             )
-            repo.startSession(template)
+            repo.startSession(template, null)
         }
         compose.onNodeWithTag("tab-Active").performClick()
 
@@ -280,7 +283,7 @@ class ActiveWorkoutTest {
         runBlocking {
             val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
             repo.saveExercisePreferences(seededId("exercise", "Bench Press"), "LB", null, null, false)
-            val session = repo.startSession(seededId("template", "Push Day A"))
+            val session = repo.startSession(seededId("template", "Push Day A"), null)
             val bench = repo.sessionExercises(session).first().first()
             repo.logSet(bench.id, SetType.WORKING, weightKg = lbToKg(135.0), reps = 10, rir = 2)
             repo.finishSession(session)
@@ -335,7 +338,7 @@ class ActiveWorkoutTest {
                     ),
                 ),
             )
-            repo.startSession(template)
+            repo.startSession(template, null)
         }
         compose.onNodeWithTag("tab-Active").performClick()
         awaitTag("weight-input")
@@ -607,7 +610,7 @@ class ActiveWorkoutTest {
         runBlocking {
             val template = container.repository.saveTemplate(null, "Bench only",
                 listOf(TemplateExerciseDraft(seededId("exercise", "Bench Press"), workingSets = 3, repMin = 6, repMax = 8)))
-            container.repository.startSession(template)
+            container.repository.startSession(template, null)
         }
         compose.onNodeWithTag("tab-Active").performClick()
         awaitTag("active-menu")
@@ -1266,7 +1269,7 @@ class ActiveWorkoutTest {
         markUnilateral("Bench Press")
         runBlocking {
             val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
-            val session = repo.startSession(seededId("template", "Push Day A"))
+            val session = repo.startSession(seededId("template", "Push Day A"), null)
             val bench = repo.sessionExercises(session).first().first()
             repo.logSet(bench.id, SetType.WORKING, 40.0, 8, 2, SetSide.LEFT)
             repo.logSet(bench.id, SetType.WORKING, 20.0, 7, 1, SetSide.RIGHT)
@@ -1423,7 +1426,7 @@ class ActiveWorkoutTest {
     /** Captured fixture: 40 kg x 10 warmup, then 80 kg for 8, 8, 7 working reps, from a Push Day A session. */
     private fun seedPreviousBenchSessionWithWarmup() = runBlocking {
         val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
-        val session = repo.startSession(seededId("template", "Push Day A"))
+        val session = repo.startSession(seededId("template", "Push Day A"), null)
         val bench = repo.sessionExercises(session).first().first()
         repo.logSet(bench.id, SetType.WARMUP, weightKg = 40.0, reps = 10, rir = 4)
         repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
@@ -1466,7 +1469,7 @@ class ActiveWorkoutTest {
     fun exerciseWithoutSetsInTheSourceSessionShowsNoLastSessionCard() {
         runBlocking {
             val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
-            val session = repo.startSession(seededId("template", "Push Day A"))
+            val session = repo.startSession(seededId("template", "Push Day A"), null)
             val bench = repo.sessionExercises(session).first().first()
             repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
             repo.finishSession(session)
@@ -1484,6 +1487,72 @@ class ActiveWorkoutTest {
     }
 
     @Test
+    fun choosingGymControlsReferencePrefillAndTargetAfterRecreation() {
+        val container = ApplicationProvider.getApplicationContext<BuhatApplication>().container
+        val repo = container.repository
+        runBlocking {
+            val template = repo.saveTemplate(null, "Bench", listOf(
+                TemplateExerciseDraft(seededId("exercise", "Bench Press"), "Bench Press", 3, 6, 10),
+            ))
+            val dao = container.database.dao()
+            dao.insertGyms(listOf(Gym("a", "North"), Gym("b", "South")))
+            for ((gym, weight) in listOf("a" to 80.0, "b" to 100.0)) {
+                val id = repo.startSession(template, gym)
+                repo.logSet(repo.sessionExercises(id).first().first().id, SetType.WORKING, weight, 10, 2)
+                repo.finishSession(id)
+            }
+        }
+        compose.onNodeWithTag("tab-Workouts").performClick()
+        awaitTag("start-workout-Bench")
+        compose.onNodeWithTag("start-workout-Bench").performScrollTo().performClick()
+        awaitTag("gym-choice-a")
+        assertNull(runBlocking { repo.activeSession().first() })
+        compose.onNodeWithTag("gym-choice-a").performClick()
+        awaitTagText("target-value", "82.5 kg × 6")
+        compose.activityRule.scenario.recreate()
+        awaitTagText("active-gym", "North")
+        awaitTagText("last-session-set-1", "80 kg × 10")
+        awaitTagText("weight-input", "80")
+        awaitTagText("reps-input", "10")
+        awaitTagText("target-value", "82.5 kg × 6")
+        compose.onNodeWithTag("use-target").performScrollTo().performClick()
+        awaitTagText("weight-input", "82.5")
+        awaitTagText("reps-input", "6")
+    }
+
+    @Test
+    fun cancelLeavesNoWorkoutAndNewGymStartsBlank() {
+        seedPreviousBenchSession()
+        val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+        val unused = runBlocking { repo.createGym("South") }
+        compose.onNodeWithTag("tab-Workouts").performClick()
+        awaitTag("start-workout-Push Day A")
+        compose.onNodeWithTag("start-workout-Push Day A").performClick()
+        awaitTag("gym-cancel")
+        val unassigned = compose.onNodeWithTag("gym-choice-unassigned").getUnclippedBoundsInRoot().top
+        assertTrue(unassigned < compose.onNodeWithTag("gym-choice-$unused").getUnclippedBoundsInRoot().top)
+        compose.onNodeWithTag("gym-cancel").performClick()
+        assertNull(runBlocking { repo.activeSession().first() })
+        compose.onNodeWithTag("start-workout-Push Day A").performClick()
+        awaitTag("gym-add")
+        compose.onNodeWithTag("gym-add").performClick()
+        compose.onNodeWithTag("gym-name").performTextReplacement(" Unassigned ")
+        compose.onNodeWithTag("gym-save").performClick()
+        awaitTag("gym-error")
+        compose.onNodeWithTag("gym-name").performTextReplacement(" North ")
+        val save = compose.onNodeWithTag("gym-save").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        compose.onNodeWithTag("gym-save").performClick()
+        awaitText("North")
+        // A delayed Save from the dismissed name field must not start Unassigned.
+        compose.runOnIdle { save() }
+        compose.onNodeWithText("North").performClick()
+        awaitTagText("active-gym", "North")
+        awaitText("First time. Set your working weight.")
+        compose.onNodeWithTag("weight-input").assertTextEquals("")
+        compose.onNodeWithTag("last-session-card").assertDoesNotExist()
+    }
+
+    @Test
     fun lastSessionCardFollowsThePreviousSetSourceSetting() {
         runBlocking {
             val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
@@ -1494,11 +1563,11 @@ class ActiveWorkoutTest {
                     TemplateExerciseDraft(seededId("exercise", "Bench Press"), workingSets = 1, repMin = 6, repMax = 8, targetRir = 2),
                 ),
             )
-            val sameTemplateSession = repo.startSession(seededId("template", "Push Day A"))
+            val sameTemplateSession = repo.startSession(seededId("template", "Push Day A"), null)
             val sameBench = repo.sessionExercises(sameTemplateSession).first().first()
             repo.logSet(sameBench.id, SetType.WORKING, weightKg = 70.0, reps = 10, rir = 2)
             repo.finishSession(sameTemplateSession)
-            val otherSession = repo.startSession(otherTemplate)
+            val otherSession = repo.startSession(otherTemplate, null)
             val otherBench = repo.sessionExercises(otherSession).first().first()
             repo.logSet(otherBench.id, SetType.WORKING, weightKg = 60.0, reps = 10, rir = 2)
             repo.finishSession(otherSession)
@@ -1523,7 +1592,7 @@ class ActiveWorkoutTest {
         runBlocking {
             val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
             repo.saveExercisePreferences(seededId("exercise", "Bench Press"), "LB", null, null, false)
-            val session = repo.startSession(seededId("template", "Push Day A"))
+            val session = repo.startSession(seededId("template", "Push Day A"), null)
             val bench = repo.sessionExercises(session).first().first()
             repo.logSet(bench.id, SetType.WORKING, weightKg = lbToKg(135.0), reps = 10, rir = 2)
             repo.finishSession(session)
@@ -1539,7 +1608,7 @@ class ActiveWorkoutTest {
         markUnilateral("Bench Press")
         runBlocking {
             val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
-            val session = repo.startSession(seededId("template", "Push Day A"))
+            val session = repo.startSession(seededId("template", "Push Day A"), null)
             val bench = repo.sessionExercises(session).first().first()
             repo.logSet(bench.id, SetType.WARMUP, weightKg = 20.0, reps = 10, rir = null, side = SetSide.LEFT)
             repo.logSet(bench.id, SetType.WORKING, weightKg = 40.0, reps = 8, rir = 2, side = SetSide.LEFT)
@@ -1584,7 +1653,7 @@ class ActiveWorkoutTest {
     fun switchingExercisesShowsThatExercisesReferenceExpanded() {
         runBlocking {
             val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
-            val session = repo.startSession(seededId("template", "Push Day A"))
+            val session = repo.startSession(seededId("template", "Push Day A"), null)
             val rows = repo.sessionExercises(session).first()
             repo.logSet(rows[0].id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
             repo.logSet(rows[2].id, SetType.WORKING, weightKg = 20.0, reps = 12, rir = 2)

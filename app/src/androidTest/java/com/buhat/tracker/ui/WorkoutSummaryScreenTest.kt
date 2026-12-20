@@ -363,6 +363,8 @@ class WorkoutSummaryScreenTest {
         compose.onNodeWithText("Duplicate template").performClick()
         awaitTag("start-workout-$copy")
         tap("start-workout-$copy")
+        awaitTag("gym-choice-unassigned")
+        compose.onNodeWithTag("gym-choice-unassigned").performClick()
         awaitTag("weight-input")
         val session = runBlocking { repo.activeSession().first()!! }
         writeNote("Bench note only")
@@ -666,7 +668,7 @@ class WorkoutSummaryScreenTest {
         val timer = RestTimer(compose.activity.applicationContext, store)
         val id = runBlocking {
             store.update { it.copy(restWorkingSeconds = 0) }
-            val id = repo.startSession(seededId("template", "Push Day A"))
+            val id = repo.startSession(seededId("template", "Push Day A"), null)
             repo.logSet(repo.sessionExercises(id).first().first().id, SetType.WORKING, 80.0, 8, 2)
             id
         }

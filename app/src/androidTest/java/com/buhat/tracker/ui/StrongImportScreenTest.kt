@@ -208,7 +208,7 @@ class StrongImportScreenTest {
 
     @Test
     fun activeWorkoutDisablesTheSettingsEntry() {
-        runBlocking { repo.startSession(seededId("template", "Push Day A")) }
+        runBlocking { repo.startSession(seededId("template", "Push Day A"), null) }
         val owner = pickerOwner()
         compose.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {

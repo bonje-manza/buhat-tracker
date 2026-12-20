@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.buhat.tracker.data.local.BuhatDao
 import com.buhat.tracker.data.local.BuhatDatabase
+import com.buhat.tracker.data.local.Gym
 import com.buhat.tracker.data.local.LoggedSet
 import com.buhat.tracker.data.local.SessionExercise
 import com.buhat.tracker.data.local.WorkoutSession
@@ -45,6 +46,7 @@ class ExerciseHistoryQueryTest {
         weightKg: Double,
         status: WorkoutStatus = WorkoutStatus.FINISHED,
         logSet: Boolean = true,
+        gymId: String? = null,
     ) {
         dao.insertSessions(
             listOf(
@@ -55,6 +57,7 @@ class ExerciseHistoryQueryTest {
                     startedAt = finishedAt - 1_000,
                     finishedAt = if (status == WorkoutStatus.FINISHED) finishedAt else null,
                     status = status,
+                    gymId = gymId,
                 ),
             ),
         )
@@ -92,12 +95,24 @@ class ExerciseHistoryQueryTest {
     }
 
     @Test
+    fun unassignedHistorySkipsNewerNamedGymsBeforeChoosingEitherCandidate() = runTest {
+        dao.insertGyms(listOf(Gym("a", "North"), Gym("b", "South")))
+        finishedSession("same", TEMPLATE_A, 1_000, 80.0)
+        finishedSession("any", "other", 2_000, 75.0)
+        finishedSession("north", TEMPLATE_A, 3_000, 100.0, gymId = "a")
+        finishedSession("south", "other", 4_000, 120.0, gymId = "b")
+
+        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A, null).first()
+        assertEquals(listOf("same", "any"), rows.map { it.sessionId })
+    }
+
+    @Test
     fun latestRowsKeepTheNewestSessionAndTheLatestSessionForTheTemplate() = runTest {
         finishedSession("oldest", templateId = TEMPLATE_A, finishedAt = 1_000, weightKg = 80.0)
         finishedSession("middle", templateId = TEMPLATE_A, finishedAt = 2_000, weightKg = 85.0)
         finishedSession("newest", templateId = "template-b", finishedAt = 3_000, weightKg = 90.0)
 
-        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A).first()
+        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A, null).first()
 
         assertEquals(listOf("middle", "newest"), rows.map { it.sessionId })
         assertEquals(listOf(85.0, 90.0), rows.map { it.weightKg })
@@ -109,7 +124,7 @@ class ExerciseHistoryQueryTest {
         finishedSession("older", templateId = "template-b", finishedAt = 1_000, weightKg = 80.0)
         finishedSession("newest", templateId = TEMPLATE_A, finishedAt = 2_000, weightKg = 90.0)
 
-        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A).first()
+        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A, null).first()
 
         assertEquals(listOf("newest"), rows.map { it.sessionId })
     }
@@ -125,7 +140,7 @@ class ExerciseHistoryQueryTest {
             status = WorkoutStatus.ACTIVE,
         )
 
-        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A).first()
+        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A, null).first()
 
         assertEquals(listOf("finished"), rows.map { it.sessionId })
         assertEquals(listOf(1_000L), rows.map { it.finishedAt })
@@ -136,7 +151,7 @@ class ExerciseHistoryQueryTest {
         finishedSession("with-sets", templateId = TEMPLATE_A, finishedAt = 1_000, weightKg = 80.0)
         finishedSession("skipped", templateId = TEMPLATE_A, finishedAt = 2_000, weightKg = 0.0, logSet = false)
 
-        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A).first()
+        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A, null).first()
 
         assertEquals(listOf("with-sets"), rows.map { it.sessionId })
         assertEquals(listOf(80.0), rows.map { it.weightKg })
@@ -155,7 +170,7 @@ class ExerciseHistoryQueryTest {
             logSet = false,
         )
 
-        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A).first()
+        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A, null).first()
 
         // The template subquery's EXISTS skips the 3_000 session, so the template match stays at 1_000.
         assertEquals(listOf("template-with-sets", "other-template"), rows.map { it.sessionId })
@@ -167,7 +182,7 @@ class ExerciseHistoryQueryTest {
         finishedSession("session-a", templateId = TEMPLATE_A, finishedAt = 1_000, weightKg = 80.0)
         finishedSession("session-b", templateId = TEMPLATE_A, finishedAt = 1_000, weightKg = 85.0)
 
-        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A).first()
+        val rows = dao.observeLatestHistoryRowsFor(EXERCISE_ID, TEMPLATE_A, null).first()
 
         assertEquals(listOf("session-b"), rows.map { it.sessionId })
         assertEquals(listOf(85.0), rows.map { it.weightKg })

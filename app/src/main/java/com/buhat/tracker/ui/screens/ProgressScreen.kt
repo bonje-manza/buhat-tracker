@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.buhat.tracker.data.BuhatRepository
 import com.buhat.tracker.data.ExerciseChoice
 import com.buhat.tracker.data.local.Exercise
+import com.buhat.tracker.data.local.Gym
 import com.buhat.tracker.domain.HistoryExercise
 import com.buhat.tracker.domain.HistorySession
 import com.buhat.tracker.domain.LoggedSetRecord
@@ -82,6 +85,7 @@ private data class ProgressData(
     val choices: List<ExerciseChoice>,
     val exercises: List<Exercise>,
     val unit: WeightUnit,
+    val gyms: List<Gym>,
 )
 
 private data class ExerciseHistory(val exerciseId: String, val sessions: List<HistorySession>)
@@ -104,9 +108,9 @@ fun ProgressScreen(
     val data by produceState<ProgressData?>(null, repository, attempt) {
         choicesFailed = false
         try {
-            combine(repository.historyExerciseChoices(), repository.allExercises(), repository.settingsStore.settings) {
-                    choices, exercises, settings ->
-                ProgressData(choices, exercises, settings.unit)
+            combine(repository.historyExerciseChoices(), repository.allExercises(), repository.settingsStore.settings,
+                repository.observeGyms()) { choices, exercises, settings, gyms ->
+                ProgressData(choices, exercises, settings.unit, gyms)
             }.collect { value = it }
         } catch (e: CancellationException) {
             throw e
@@ -115,6 +119,8 @@ fun ProgressScreen(
         }
     }
     var mode by rememberSaveable { mutableStateOf(ProgressMode.EXERCISE) }
+    var selectedGyms by remember(mode) { mutableStateOf<Map<String, String?>?>(null) }
+    var choosingGym by remember(mode) { mutableStateOf(false) }
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var expandedId by rememberSaveable(selectedExerciseId) { mutableStateOf<String?>(null) }
@@ -213,13 +219,40 @@ fun ProgressScreen(
             item { Text("Loading...", modifier = Modifier.testTag("progress-loading")) }
         } else if (mode == ProgressMode.HISTORY) {
             val historyWorkouts = wholeHistory.orEmpty()
+            val selection = selectedGyms
             if (historyWorkouts.isEmpty()) {
                 item { BuhatEmptyState("No workouts yet", "Finish a workout to see it here.", Modifier.testTag("workout-history-empty")) }
+            } else if (selection == null) {
+                item {
+                    OutlinedButton(onClick = { selectedGyms = emptyMap(); expandedId = null },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("gym-select")) {
+                        Text("Assign gym")
+                    }
+                }
+            } else {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = { choosingGym = true }, enabled = selection.isNotEmpty(),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("gym-apply")) {
+                            Text("Choose gym (${selection.size})")
+                        }
+                        TextButton(onClick = { selectedGyms = null }, modifier = Modifier.testTag("gym-select-cancel")) {
+                            Text("Cancel")
+                        }
+                    }
+                }
             }
             items(historyWorkouts, key = { it.id }) { workout ->
                 val expanded = expandedId == workout.id
                 WholeWorkoutCard(workout, units, unit, allPrs, expanded,
-                    onToggle = { expandedId = if (expanded) null else workout.id },
+                    gymName = loaded.gyms.gymName(workout.gymId),
+                    checked = selection?.containsKey(workout.id),
+                    onToggle = {
+                        val current = selectedGyms
+                        if (current == null) expandedId = if (expanded) null else workout.id
+                        else selectedGyms = if (workout.id in current) current - workout.id
+                        else current + (workout.id to workout.gymId)
+                    },
                     onViewSummary = { onOpenSummary(workout.id) },
                     onDelete = { pendingDeleteId = workout.id; deleteError = null })
             }
@@ -273,6 +306,14 @@ fun ProgressScreen(
         }
     }
 
+    val selection = selectedGyms
+    if (choosingGym && selection != null && loaded != null) {
+        GymPickerDialog(repository, loaded.gyms, onDismiss = { choosingGym = false }, workoutCount = selection.size) { gymId ->
+            repository.assignGym(selection.keys, gymId, selection)
+            choosingGym = false
+            selectedGyms = null
+        }
+    }
     if (pickerOpen) {
         AlertDialog(
             onDismissRequest = { pickerOpen = false },
@@ -379,16 +420,22 @@ private fun WholeWorkoutCard(
     globalUnit: WeightUnit,
     prs: Set<String>,
     expanded: Boolean,
+    gymName: String,
+    checked: Boolean?,
     onToggle: () -> Unit,
     onViewSummary: () -> Unit,
     onDelete: () -> Unit,
 ) {
     BuhatCard {
-        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clickable(role = Role.Button, onClick = onToggle)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-            .testTag("workout-history-${workout.id}")) {
+        val action = if (checked == null) {
+            Modifier.clickable(role = Role.Button, onClick = onToggle)
+                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+        } else {
+            Modifier.toggleable(checked, role = Role.Checkbox, onValueChange = { onToggle() })
+        }
+        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(action).testTag("workout-history-${workout.id}")) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (checked != null) Checkbox(checked = checked, onCheckedChange = null)
                 Text(workout.templateNameSnapshot, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 if (workout.exercises.any { exercise -> exercise.sets.any { it.id in prs } }) {
                     PrBadge(Modifier.testTag("workout-history-pr-${workout.id}"))
@@ -396,6 +443,7 @@ private fun WholeWorkoutCard(
             }
             Text(workoutDate(workout.finishedAt), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium)
+            Text(gymName, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("history-gym-${workout.id}"))
             workout.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
         if (expanded) {

@@ -89,7 +89,7 @@ class HomeBackupReminderTest {
     fun activeWorkoutDisablesExportAndShowsTheHint() {
         runBlocking {
             container.recordBenchWorkout()
-            container.repository.startSession(seededId("template", "Push Day A"))
+            container.repository.startSession(seededId("template", "Push Day A"), null)
         }
         compose.onNodeWithTag("tab-Home").performClick()
         awaitTag("backup-reminder")

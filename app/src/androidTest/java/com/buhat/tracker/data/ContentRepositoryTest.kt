@@ -144,10 +144,10 @@ class ContentRepositoryTest {
             draft(fly.id, sets = 2, repMin = 12, repMax = 15),
             draft(bench.id, sets = 4, repMin = 5, repMax = 8, rir = 2),
         ))
-        val finished = repo.startSession(sourceId)
+        val finished = repo.startSession(sourceId, null)
         repo.logSet(repo.sessionExercises(finished).first().first().id, SetType.WORKING, 20.0, 12, 2)
         repo.finishSession(finished)
-        val active = repo.startSession(sourceId)
+        val active = repo.startSession(sourceId, null)
         repo.logSet(repo.sessionExercises(active).first().first().id, SetType.WORKING, 22.5, 10, 1)
         val dao = db.dao()
         val source = repo.template(sourceId)
@@ -362,7 +362,7 @@ class ContentRepositoryTest {
     @Test
     fun blankExerciseNotesClearWithoutSnapshottingOrDirtyingTheSession() = runTest {
         val bench = premadeExercise("Bench Press")
-        val session = repo.startSession(seededId("template", "Push Day A"))
+        val session = repo.startSession(seededId("template", "Push Day A"), null)
         for (blank in listOf(null, "", " \n\t")) {
             db.dao().updateExercise(bench.copy(note = "Keep elbows tucked", isUnilateral = true))
             repo.saveExercisePreferences(bench.id, "LB", 180, blank, true)

@@ -46,6 +46,7 @@ import kotlinx.coroutines.withContext
 
 private data class SummaryData(
     val workout: HistorySession?,
+    val gymName: String,
     val units: Map<String, WeightUnit>,
     val globalUnit: WeightUnit,
 )
@@ -72,9 +73,11 @@ fun WorkoutSummaryScreen(
                 repository.finishedWorkout(sessionId),
                 repository.allExercises(),
                 repository.settingsStore.settings,
-            ) { workout, exercises, settings ->
+                repository.observeGyms(),
+            ) { workout, exercises, settings, gyms ->
                 SummaryData(
                     workout = workout,
+                    gymName = gyms.gymName(workout?.gymId),
                     units = exercises.associate { it.id to it.effectiveUnit(settings.unit) },
                     globalUnit = settings.unit,
                 )
@@ -105,7 +108,7 @@ fun WorkoutSummaryScreen(
             }
             loaded == null -> Text("Loading...", modifier = Modifier.padding(top = 16.dp).testTag("summary-loading"))
             workout == null -> BuhatEmptyState("Workout not found", "It may have been deleted.", Modifier.testTag("summary-missing"))
-            else -> SummaryContent(workout, loaded.units, loaded.globalUnit, cleanupNeeded, clearingRest) {
+            else -> SummaryContent(workout, loaded.gymName, loaded.units, loaded.globalUnit, cleanupNeeded, clearingRest) {
                 if (!clearingRest) {
                     clearingRest = true
                     scope.launch {
@@ -132,6 +135,7 @@ fun WorkoutSummaryScreen(
 @Composable
 private fun SummaryContent(
     workout: HistorySession,
+    gymName: String,
     units: Map<String, WeightUnit>,
     globalUnit: WeightUnit,
     cleanupFailed: Boolean,
@@ -151,6 +155,7 @@ private fun SummaryContent(
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.testTag("summary-name"),
                 )
+                Text(gymName, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("summary-gym"))
                 Text(
                     workoutDate(workout.finishedAt),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -50,7 +50,7 @@ class RestPermissionTest {
         app.resetForTest()
         val repository = app.container.repository
         runBlocking {
-            val session = repository.startSession(seededId("template", "Push Day A"))
+            val session = repository.startSession(seededId("template", "Push Day A"), null)
             val exercise = repository.sessionExercises(session).first().first()
             repository.logSet(exercise.id, SetType.WORKING, 80.0, 8, 2)
         }

@@ -1,12 +1,16 @@
 package com.buhat.tracker.ui
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.buhat.tracker.BuhatApplication
 import com.buhat.tracker.MainActivity
 import com.buhat.tracker.data.Profile
+import com.buhat.tracker.data.StrongMapping
+import com.buhat.tracker.data.local.Gym
 import com.buhat.tracker.data.recordBenchWorkout
 import com.buhat.tracker.data.seededId
 import com.buhat.tracker.domain.DAY_MS
@@ -69,10 +73,70 @@ class ProgressScreenTest {
         awaitTag("progress-exercise-picker")
     }
 
+    @Test fun confirmedGymChangesApplyOnlyToSelectedImportsAndAppearInSummary() {
+        val repo = container.repository
+        val text = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("strong-export-sanitized.csv").bufferedReader().use { it.readText() }
+            .substringBefore("\n\"3\";")
+        val mapping = listOf(StrongMapping("Seated Row (Cable)", seededId("exercise", "Seated Cable Row")))
+        val (older, newer) = runBlocking {
+            container.database.dao().insertGyms(listOf(Gym("a", "North"), Gym("b", "South")))
+            assertEquals(2, repo.importStrong(text, mapping).workouts)
+            repo.history().first()
+        }
+        compose.onNodeWithTag("tab-Progress").performClick()
+        awaitTag("segmented-History")
+        compose.onNodeWithTag("segmented-History").performClick()
+        awaitTag("workout-history-${newer.id}")
+        fun choose(ids: List<String>, gym: String) {
+            progressItem("gym-select").performClick()
+            val clicks = ids.map {
+                progressItem("workout-history-$it").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            }
+            compose.runOnIdle { clicks.forEach { it() } }
+            progressItem("gym-apply").performClick()
+            awaitTag("gym-choice-$gym")
+            val choose = compose.onNodeWithTag("gym-choice-$gym").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            // Two taps before recomposition must never count as confirmation.
+            compose.runOnIdle { repeat(2) { choose() } }
+            awaitTag("gym-confirm")
+        }
+        choose(listOf(older.id, newer.id), "a")
+        compose.onNodeWithText("Assign 2 workouts to North?").assertExists()
+        compose.onNodeWithTag("gym-cancel").performClick()
+        assertEquals(listOf(null, null), runBlocking { repo.history().first().map { it.gymId } })
+        progressItem("gym-apply").performClick()
+        awaitTag("gym-choice-a")
+        compose.onNodeWithTag("gym-choice-a").performClick()
+        val db = container.database.openHelper.writableDatabase
+        db.execSQL("CREATE TRIGGER fail_gym BEFORE UPDATE OF gymId ON WorkoutSession BEGIN SELECT RAISE(ABORT, 'disk write failed'); END")
+        compose.onNodeWithTag("gym-confirm").performClick()
+        awaitTag("gym-error")
+        assertEquals(null, runBlocking { repo.session(older.id)!!.gymId })
+        db.execSQL("DROP TRIGGER fail_gym")
+        compose.onNodeWithTag("gym-confirm").performClick()
+        awaitValue("history-gym-${older.id}", "North")
+        awaitValue("history-gym-${newer.id}", "North")
+        choose(listOf(newer.id), "b")
+        compose.onNodeWithText("Assign 1 workout to South?").assertExists()
+        compose.onNodeWithTag("gym-confirm").performClick()
+        awaitValue("history-gym-${newer.id}", "South")
+        awaitValue("history-gym-${older.id}", "North")
+        progressItem("workout-history-${newer.id}").performClick()
+        progressItem("view-summary-${newer.id}").performClick()
+        awaitValue("summary-gym", "South")
+        runBlocking {
+            assertEquals(2, repo.importStrong(text, mapping).skippedDuplicates)
+            assertEquals(listOf(older, newer).map { it.id }, repo.history().first().map { it.id })
+        }
+    }
+
     @Test fun loggedWorkoutFeedsDashboardHistoryAndConfirmedDeletion() {
         compose.onNodeWithTag("tab-Workouts").performClick()
         awaitTag("start-workout-Push Day A")
         compose.onNodeWithTag("start-workout-Push Day A").performClick()
+        awaitTag("gym-choice-unassigned")
+        compose.onNodeWithTag("gym-choice-unassigned").performClick()
         awaitTag("weight-input")
         var logged = 0
         fun log(type: String, weight: String, reps: String) {
@@ -206,7 +270,7 @@ class ProgressScreenTest {
         runBlocking {
             container.recordBenchWorkout()
             val repo = container.repository
-            val id = repo.startSession(seededId("template", "Pull Day A"))
+            val id = repo.startSession(seededId("template", "Pull Day A"), null)
             repo.logSet(repo.sessionExercises(id).first().first().id, SetType.WORKING, 60.0, 8, 2)
             repo.finishSession(id)
         }
@@ -226,7 +290,7 @@ class ProgressScreenTest {
     @Test fun skippedFirstExerciseDoesNotHideLoggedData() {
         runBlocking {
             val repo = container.repository
-            val id = repo.startSession(seededId("template", "Push Day A"))
+            val id = repo.startSession(seededId("template", "Push Day A"), null)
             // Bench is first but skipped; Incline is second and logged. 20 × 10 gives 26.6667.
             repo.logSet(repo.sessionExercises(id).first()[1].id, SetType.WORKING, 20.0, 10, 2)
             repo.finishSession(id)
@@ -244,7 +308,7 @@ class ProgressScreenTest {
             val repo = container.repository
             val exercise = repo.saveExercise(null, "Pull-up Ω", "Back", "Bodyweight")
             val template = repo.saveTemplate(null, "Bodyweight day", listOf(TemplateExerciseDraft(exercise, workingSets = 1, repMin = 6, repMax = 10)))
-            val session = repo.startSession(template)
+            val session = repo.startSession(template, null)
             repo.logSet(repo.sessionExercises(session).first().first().id, SetType.WORKING, 0.0, 10, 2)
             repo.finishSession(session)
             repo.saveExercisePreferences(exercise, "LB", null, null, false)
@@ -321,7 +385,7 @@ class ProgressScreenTest {
         val (sessionId, setIds) = runBlocking {
             val repo = container.repository
             repo.saveExercisePreferences(benchId, null, null, null, true)
-            val id = repo.startSession(seededId("template", "Push Day A"))
+            val id = repo.startSession(seededId("template", "Push Day A"), null)
             val bench = repo.sessionExercises(id).first().first()
             repo.logSet(bench.id, SetType.WORKING, 40.0, 8, 2, side = SetSide.LEFT)
             repo.logSet(bench.id, SetType.WORKING, 20.0, 8, 2, side = SetSide.RIGHT)
@@ -356,7 +420,7 @@ class ProgressScreenTest {
         runBlocking {
             val repo = container.repository
             repo.saveExercisePreferences(benchId, null, null, null, true)
-            val id = repo.startSession(seededId("template", "Push Day A"))
+            val id = repo.startSession(seededId("template", "Push Day A"), null)
             val bench = repo.sessionExercises(id).first().first()
             repo.logSet(bench.id, SetType.WORKING, 40.0, 8, 2, side = SetSide.LEFT)
             repo.logSet(bench.id, SetType.WORKING, 20.0, 8, 2, side = SetSide.RIGHT)
@@ -383,7 +447,7 @@ class ProgressScreenTest {
         runBlocking {
             container.profileStore.save(Profile("Alex", "Male", 30, 72.0, 178))
             val repo = container.repository
-            val id = repo.startSession(seededId("template", "Push Day A"))
+            val id = repo.startSession(seededId("template", "Push Day A"), null)
             repo.logSet(repo.sessionExercises(id).first().first().id, SetType.WORKING, 80.0, 8, 2)
             repo.finishSession(id)
             // Captured fixture: the first workout finished 2024-11-16 12:00 UTC.
@@ -415,7 +479,7 @@ class ProgressScreenTest {
     @Test fun progressHistoryRendersStoredRirFiveAsFourPlus() {
         val id = runBlocking {
             val repo = container.repository
-            val session = repo.startSession(seededId("template", "Push Day A"))
+            val session = repo.startSession(seededId("template", "Push Day A"), null)
             repo.logSet(repo.sessionExercises(session).first().first().id, SetType.WORKING, 80.0, 8, 5)
             repo.finishSession(session)
             session
@@ -432,7 +496,7 @@ class ProgressScreenTest {
             repo.saveExercisePreferences(benchId, "LB", null, null, false)
             val push = container.recordBenchWorkout()
             // Pull Day A starts with Lat Pulldown and never touches Bench Press.
-            val pull = repo.startSession(seededId("template", "Pull Day A"))
+            val pull = repo.startSession(seededId("template", "Pull Day A"), null)
             val lat = repo.sessionExercises(pull).first().first()
             repo.logSet(lat.id, SetType.WORKING, 60.0, 8, 2)
             repo.finishSession(pull)
@@ -478,7 +542,7 @@ class ProgressScreenTest {
         val (sessionId, firstSet, secondSet) = runBlocking {
             val repo = container.repository
             repo.saveExercisePreferences(benchId, null, null, null, true)
-            val id = repo.startSession(seededId("template", "Push Day A"))
+            val id = repo.startSession(seededId("template", "Push Day A"), null)
             val bench = repo.sessionExercises(id).first().first()
             val first = repo.logSet(bench.id, SetType.WORKING, 70.0, 5, 2, side = SetSide.LEFT)
             val replacement = repo.replaceSessionExercise(bench.id, benchId)
@@ -500,7 +564,7 @@ class ProgressScreenTest {
 
     private fun recordSingleSet(weight: Double, reps: Int, daysAgo: Int): String = runBlocking {
         val repo = container.repository
-        val id = repo.startSession(seededId("template", "Push Day A"))
+        val id = repo.startSession(seededId("template", "Push Day A"), null)
         repo.logSet(repo.sessionExercises(id).first().first().id, SetType.WORKING, weight, reps, 2)
         repo.finishSession(id)
         val session = repo.session(id)!!

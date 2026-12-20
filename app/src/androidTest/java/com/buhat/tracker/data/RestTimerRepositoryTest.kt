@@ -61,14 +61,14 @@ class RestTimerRepositoryTest {
     private suspend fun restEndsAt() = settings.settings.first().restEndsAt
 
     private suspend fun logFirstExercise(type: SetType) {
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val exercise = repo.sessionExercises(sessionId).first().first()
         repo.logSet(exercise.id, type, weightKg = 80.0, reps = 8, rir = 2)
     }
 
     @Test
     fun loggingASetSchedulesRestFromItsTypeDefault() = runTest {
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val exercise = repo.sessionExercises(sessionId).first().first()
 
         val before = System.currentTimeMillis()
@@ -99,7 +99,7 @@ class RestTimerRepositoryTest {
 
     @Test
     fun loggingAnotherSetReplacesTheEndTime() = runTest {
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val exercise = repo.sessionExercises(sessionId).first().first()
         repo.logSet(exercise.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
         val first = restEndsAt()!!
@@ -120,7 +120,7 @@ class RestTimerRepositoryTest {
 
     @Test
     fun skippingAfterLoggingStartsClearsTheNewRest() = runTest {
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val exercise = repo.sessionExercises(sessionId).first().first()
         val logging = launch {
             repo.logSet(exercise.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
@@ -135,7 +135,7 @@ class RestTimerRepositoryTest {
 
     @Test
     fun finishingClearsTheRunningRest() = runTest {
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val exercise = repo.sessionExercises(sessionId).first().first()
         repo.logSet(exercise.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
 
@@ -146,7 +146,7 @@ class RestTimerRepositoryTest {
 
     @Test
     fun discardingClearsTheRunningRest() = runTest {
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val exercise = repo.sessionExercises(sessionId).first().first()
         repo.logSet(exercise.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
 
@@ -167,7 +167,7 @@ class RestTimerRepositoryTest {
 
     @Test
     fun workingRestOverrideAppliesOnlyToWorkingSets() = runTest {
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val exercise = repo.sessionExercises(sessionId).first().first()
         repo.saveExercisePreferences(exercise.exerciseId, null, 180, null, false)
 
@@ -187,7 +187,7 @@ class RestTimerRepositoryTest {
 
     @Test
     fun zeroWorkingOverrideStartsNoRest() = runTest {
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val exercise = repo.sessionExercises(sessionId).first().first()
         repo.saveExercisePreferences(exercise.exerciseId, null, 0, null, false)
 
@@ -207,7 +207,7 @@ class RestTimerRepositoryTest {
 
     @Test
     fun aFinishedWorkoutCannotStartAnotherRest() = runTest {
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val exercise = repo.sessionExercises(sessionId).first().first()
         repo.logSet(exercise.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
         repo.finishSession(sessionId)

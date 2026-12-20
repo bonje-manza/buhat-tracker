@@ -6,6 +6,7 @@ import com.buhat.tracker.data.local.BuhatDao
 import com.buhat.tracker.data.local.BuhatDatabase
 import com.buhat.tracker.data.local.Exercise
 import com.buhat.tracker.data.local.FinishedWorkout
+import com.buhat.tracker.data.local.Gym
 import com.buhat.tracker.data.local.HistorySetRow
 import com.buhat.tracker.data.local.LoggedSet
 import com.buhat.tracker.data.local.ProfileStats
@@ -41,6 +42,7 @@ import com.buhat.tracker.domain.validateExerciseName
 import com.buhat.tracker.domain.validatePrescription
 import com.buhat.tracker.domain.validateSet
 import com.buhat.tracker.domain.validateTemplate
+import com.buhat.tracker.domain.validateTextLength
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -548,9 +550,9 @@ class BuhatRepository(
         database.dao().observeHistoryRowsFor(exerciseId).map { it.toHistorySessions() }
             .flowOn(Dispatchers.Default)
 
-    /** The two finished sessions progression can read: latest overall and latest for the template. */
-    fun latestHistoryForExercise(exerciseId: String, templateIdSnapshot: String): Flow<List<HistorySession>> =
-        database.dao().observeLatestHistoryRowsFor(exerciseId, templateIdSnapshot).map { it.toHistorySessions() }
+    /** Latest at this gym and latest matching this template at the same gym. */
+    fun latestHistoryForExercise(exerciseId: String, templateIdSnapshot: String, gymId: String?) =
+        database.dao().observeLatestHistoryRowsFor(exerciseId, templateIdSnapshot, gymId).map { it.toHistorySessions() }
 
     fun historyExerciseChoices(): Flow<List<ExerciseChoice>> =
         database.dao().observeHistoryExerciseChoices().map { rows ->
@@ -559,43 +561,109 @@ class BuhatRepository(
             }
         }.flowOn(Dispatchers.Default)
 
-    suspend fun startSession(templateId: String): String = sessionWriteMutex.withLock {
-        val dao = database.dao()
-        dao.activeSession()?.let { throw ActiveSessionException(it.id) }
-        val template = dao.templateById(templateId)
-            ?: throw SessionValidationException("Template not found.")
-        val rows = dao.templateExerciseRowsFor(templateId)
-        if (rows.isEmpty()) throw SessionValidationException("Template has no exercises.")
+    fun observeGyms() = database.dao().observeGyms()
 
-        val sessionId = UUID.randomUUID().toString()
+    fun currentOrLastWorkout() = database.dao().observeCurrentOrLastWorkout()
+
+    suspend fun createGym(name: String): String = sessionWriteMutex.withLock {
+        val gym = Gym(UUID.randomUUID().toString(), name.trim())
+        if (gym.name.isEmpty()) throw SessionValidationException("Enter a gym name.")
+        validateTextLength(gym.name, "Gym name")?.let { throw SessionValidationException(it) }
+        if (gym.name.equals("Unassigned", ignoreCase = true)) {
+            throw SessionValidationException("Unassigned is reserved. Choose another name.")
+        }
+        if (database.dao().insertGyms(listOf(gym)).single() == -1L) {
+            throw SessionValidationException("That gym name is already used.")
+        }
+        gym.id
+    }
+
+    private suspend fun requireGym(gymId: String?) {
+        if (gymId != null && !database.dao().gymExists(gymId)) throw SessionValidationException("Gym not found.")
+    }
+
+    suspend fun assignGym(
+        sessionIds: Set<String>,
+        gymId: String?,
+        expectedGyms: Map<String, String?>? = null,
+    ) = sessionWriteMutex.withLock {
+        if (sessionIds.isEmpty() || (expectedGyms != null && expectedGyms.keys != sessionIds)) {
+            throw SessionValidationException("Select the workouts again.")
+        }
         database.withTransaction {
-            dao.insertSessions(
-                listOf(
-                    WorkoutSession(
-                        id = sessionId,
-                        templateIdSnapshot = template.id,
-                        templateNameSnapshot = template.name,
-                        startedAt = System.currentTimeMillis(),
-                        finishedAt = null,
-                        status = WorkoutStatus.ACTIVE,
+            requireGym(gymId)
+            for ((previous, ids) in sessionIds.groupBy { expectedGyms?.get(it) }) {
+                // Leave space for the other parameters below SQLite's 999 bind limit.
+                for (batch in ids.chunked(900)) {
+                    if (database.dao().assignGym(batch, gymId, expectedGyms != null, previous) != batch.size) {
+                        throw SessionValidationException("A workout changed. Select the workouts again.")
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun startSession(
+        templateId: String,
+        gymId: String?,
+        replaceSessionId: String? = null,
+    ): String = sessionWriteMutex.withLock {
+        val dao = database.dao()
+        val sessionId = UUID.randomUUID().toString()
+        var clearedRest: Long? = null
+        try {
+            database.withTransaction {
+                val active = dao.activeSession()
+                if (active != null && replaceSessionId == null) throw ActiveSessionException(active.id)
+                if (active?.id != replaceSessionId) throw SessionValidationException("The active workout changed. Start again.")
+                requireGym(gymId)
+                val template = dao.templateById(templateId)
+                    ?: throw SessionValidationException("Template not found.")
+                val rows = dao.templateExerciseRowsFor(templateId)
+                if (rows.isEmpty()) throw SessionValidationException("Template has no exercises.")
+                if (active != null && dao.deleteSessionById(active.id) != 1) {
+                    throw SessionValidationException("Could not discard the workout.")
+                }
+                val inserted = dao.insertSessions(
+                    listOf(
+                        WorkoutSession(
+                            id = sessionId,
+                            templateIdSnapshot = template.id,
+                            templateNameSnapshot = template.name,
+                            startedAt = System.currentTimeMillis(),
+                            finishedAt = null,
+                            status = WorkoutStatus.ACTIVE,
+                            gymId = gymId,
+                        ),
                     ),
-                ),
-            )
-            dao.insertSessionExercises(
-                rows.map { row ->
-                    SessionExercise(
-                        id = UUID.randomUUID().toString(),
-                        sessionId = sessionId,
-                        exerciseId = row.exerciseId,
-                        exerciseNameSnapshot = row.exerciseName,
-                        position = row.position,
-                        workingSets = row.workingSets,
-                        repMin = row.repMin,
-                        repMax = row.repMax,
-                        targetRir = row.targetRir,
-                    )
-                },
-            )
+                )
+                val exercises = dao.insertSessionExercises(
+                    rows.map { row ->
+                        SessionExercise(
+                            id = UUID.randomUUID().toString(),
+                            sessionId = sessionId,
+                            exerciseId = row.exerciseId,
+                            exerciseNameSnapshot = row.exerciseName,
+                            position = row.position,
+                            workingSets = row.workingSets,
+                            repMin = row.repMin,
+                            repMax = row.repMax,
+                            targetRir = row.targetRir,
+                        )
+                    },
+                )
+                if (-1L in inserted || -1L in exercises) throw SessionValidationException("Could not start workout. Try again.")
+                if (active != null) {
+                    val deadline = settingsStore.settings.first().restEndsAt
+                    if (deadline != null && settingsStore.clearRestIfMatches(deadline)) clearedRest = deadline
+                }
+            }
+        } catch (e: Exception) {
+            // Room can still fail at commit after the separate DataStore write.
+            clearedRest?.takeIf { it > System.currentTimeMillis() }?.let {
+                withContext(NonCancellable) { settingsStore.setRestEndsAt(it) }
+            }
+            throw e
         }
         sessionId
     }
@@ -782,6 +850,7 @@ class BuhatRepository(
 
     private fun FinishedWorkout.toHistorySession() = HistorySession(
         id = session.id,
+        gymId = session.gymId,
         templateIdSnapshot = session.templateIdSnapshot,
         startedAt = session.startedAt,
         finishedAt = requireNotNull(session.finishedAt),
@@ -794,7 +863,7 @@ class BuhatRepository(
                 sessionExerciseId = row.exercise.id,
                 position = row.exercise.position,
                 exerciseNameSnapshot = row.exercise.exerciseNameSnapshot,
-                sets = row.sets.sortedBy { it.completedAt }.map { it.toRecord() },
+                sets = row.sets.sortedWith(compareBy({ it.completedAt }, { it.id })).map { it.toRecord() },
                 note = row.exercise.note,
                 replacesSessionExerciseId = row.exercise.replacesSessionExerciseId,
             )
@@ -806,6 +875,7 @@ class BuhatRepository(
             val first = rows.first()
             HistorySession(
                 id = sessionId,
+                gymId = first.gymId,
                 templateIdSnapshot = first.templateIdSnapshot,
                 finishedAt = requireNotNull(first.finishedAt),
                 templateNameSnapshot = first.templateNameSnapshot,

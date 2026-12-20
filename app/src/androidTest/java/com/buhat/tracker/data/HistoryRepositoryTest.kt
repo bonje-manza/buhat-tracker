@@ -31,10 +31,51 @@ class HistoryRepositoryTest {
 
     @After fun tearDown() = runBlocking { container.close() }
 
+    @Test fun correctingTheLatestWorkoutChangesTheActiveSourceWithoutEditingSets() = runBlocking {
+        val repo = container.repository
+        val older = container.recordBenchWorkout(daysAgo = 2)
+        val newer = container.recordBenchWorkout()
+        val before = repo.finishedWorkout(newer).first()!!
+        val history = repo.latestHistoryForExercise(seededId("exercise", "Bench Press"), before.templateIdSnapshot, null)
+        assertEquals(newer, history.first().single().id)
+
+        val north = repo.createGym("North")
+        repo.assignGym(setOf(newer), north)
+        assertEquals(older, history.first().single().id)
+        assertEquals(before.copy(gymId = north), repo.finishedWorkout(newer).first())
+        repo.assignGym(setOf(newer), null)
+        assertEquals(newer, history.first().single().id)
+        assertEquals(before, repo.finishedWorkout(newer).first())
+    }
+
+    @Test fun gymAssignmentRollsBackTheEntireSelectionForStaleOrActiveRows() = runBlocking {
+        val repo = container.repository
+        val dao = container.database.dao()
+        val north = repo.createGym("North")
+        val first = container.recordBenchWorkout()
+        val original = repo.session(first)!!
+        val extra = (1..1_000).map { original.copy(id = "extra-$it") }
+        dao.insertSessions(extra)
+        val selection = setOf(first) + extra.map { it.id }
+        val active = repo.startSession(seededId("template", "Pull Day A"), null)
+        for (invalid in listOf(emptySet(), selection + "missing", selection + active)) {
+            assertTrue(runCatching { repo.assignGym(invalid, north) }.exceptionOrNull() is SessionValidationException)
+            assertTrue(dao.allSessions().all { it.gymId == null })
+        }
+        assertTrue(runCatching { repo.assignGym(selection, "missing") }.exceptionOrNull() is SessionValidationException)
+        repo.assignGym(selection, north)
+        assertEquals(1_001, dao.allSessions().count { it.gymId == north })
+        assertNull(repo.session(active)!!.gymId)
+        assertTrue(runCatching {
+            repo.assignGym(setOf(first), null, expectedGyms = mapOf(first to null))
+        }.exceptionOrNull() is SessionValidationException)
+        assertEquals(north, repo.session(first)!!.gymId)
+    }
+
     @Test fun finishedHistoryPreservesSnapshotsSkippedExercisesAndWarmups() = runBlocking {
         val repo = container.repository
         val id = container.recordBenchWorkout()
-        repo.startSession(seededId("template", "Pull Day A"))
+        repo.startSession(seededId("template", "Pull Day A"), null)
 
         val history = repo.history().first()
         assertEquals(1, history.size)
@@ -60,7 +101,7 @@ class HistoryRepositoryTest {
         val recent = container.recordBenchWorkout()
         val oldExercise = repo.sessionExercises(old).first().first()
         val oldSet = repo.loggedSets(oldExercise.id).first().first().id
-        val active = repo.startSession(seededId("template", "Pull Day A"))
+        val active = repo.startSession(seededId("template", "Pull Day A"), null)
         val activeExercise = repo.sessionExercises(active).first().first()
         repo.logSet(activeExercise.id, SetType.WORKING, 60.0, 8, 2)
         val rest = container.settingsStore.settings.first().restEndsAt
@@ -112,7 +153,7 @@ class HistoryRepositoryTest {
         val deleted = container.recordBenchWorkout()
         repo.deleteFinishedSession(deleted)
         container.recordBenchWorkout()
-        val active = repo.startSession(seededId("template", "Pull Day A"))
+        val active = repo.startSession(seededId("template", "Pull Day A"), null)
         val exercise = repo.sessionExercises(active).first().first()
         repo.logSet(exercise.id, SetType.WORKING, 60.0, 8, 2)
 
@@ -123,7 +164,7 @@ class HistoryRepositoryTest {
 
     @Test fun selectedFinishedWorkoutKeepsRepeatedExerciseOccurrencesSeparate() = runBlocking {
         val repo = container.repository
-        val sessionId = repo.startSession(seededId("template", "Push Day A"))
+        val sessionId = repo.startSession(seededId("template", "Push Day A"), null)
         val bench = repo.sessionExercises(sessionId).first().first()
         repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
         val repeatedId = repo.replaceSessionExercise(bench.id, bench.exerciseId)
@@ -138,7 +179,7 @@ class HistoryRepositoryTest {
 
     @Test fun historyDeletionRejectsAnActiveWorkout() = runBlocking {
         val repo = container.repository
-        val active = repo.startSession(seededId("template", "Push Day A"))
+        val active = repo.startSession(seededId("template", "Push Day A"), null)
         val exercise = repo.sessionExercises(active).first().first()
         repo.logSet(exercise.id, SetType.WORKING, 80.0, 10, 2)
         val rest = container.settingsStore.settings.first().restEndsAt
@@ -157,7 +198,7 @@ class HistoryRepositoryTest {
 internal suspend fun AppContainer.recordBenchWorkout(daysAgo: Int = 0): String {
     val fixture = InstrumentationRegistry.getInstrumentation().context.assets.open("phase5-bench-session.json")
         .bufferedReader().use { JSONObject(it.readText()) }
-    val id = repository.startSession(fixture.getString("templateIdSnapshot"))
+    val id = repository.startSession(fixture.getString("templateIdSnapshot"), null)
     val bench = repository.sessionExercises(id).first().first()
     val sets = fixture.getJSONArray("exercises").getJSONObject(0).getJSONArray("sets")
     for (index in 0 until sets.length()) {

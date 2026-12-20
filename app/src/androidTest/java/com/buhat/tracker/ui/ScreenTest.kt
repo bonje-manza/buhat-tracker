@@ -538,6 +538,8 @@ class ScreenTest {
         compose.onNodeWithTag("back").performClick()
         awaitTag("start-workout-Notes day")
         compose.onNodeWithTag("start-workout-Notes day").performScrollTo().performClick()
+        awaitTag("gym-choice-unassigned")
+        compose.onNodeWithTag("gym-choice-unassigned").performClick()
         awaitText("exercise-note", "Keep elbows tucked")
         compose.onNodeWithTag("exercise-note").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("exercise-chip-Belt Squat").performScrollTo().performClick()

@@ -2,9 +2,9 @@
 
 ## 1. Status, goal, and success criteria
 
-**Current status (2026-12-20):** Phases 0–28 are complete through release 1.3.0. Phases 29–35 are planned and unstarted. Their goal is to use the right machine history at each gym, show progress during a workout, and review training across gyms for a calendar month.
+**Current status (2026-12-21):** Phases 0–28 are complete through release 1.3.0. Phases 29–30 are implemented and pass the full isolated suite (176 unit tests, 339 device tests, 0 failed, 0 skipped). Phases 31–35 are planned and unstarted. Their goal is to use the right machine history at each gym, show progress during a workout, and review training across gyms for a calendar month.
 
-**Start here in a fresh session:** Read the Phases 29–35 decisions in section 3, the implementation details in section 4.10 and the Phase 29 migration checks. Section 4.10 uses the 1.3.0 baseline at `5d08639`. Section 4.9 describes the earlier baseline at `d0455be`. See Phase 28 for release evidence and the exported APK.
+**Start here in a fresh session:** Read the Phases 29–35 decisions in section 3, section 4.10, and the Phase 29–30 results. Phase 31 is next and must ship with Phase 30 for user-facing gym charts. Section 4.10 uses the 1.3.0 baseline at `5d08639`. Section 4.9 describes the earlier baseline at `d0455be`. See Phase 28 for release evidence and the exported APK.
 
 **Planning verification:** The builder review raised three cases: repeated warm-ups, template fallback and unmatched sides. Sections 4.10.3–4.10.4 and Phases 32–33 cover them. No app tests or builds were run for this planning update.
 
@@ -1792,14 +1792,16 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [ ] In `data/MigrationTest.kt`, add `migrate4To5KeepsSessionsAndDefaultsGym` and `migrate1To5RunsTheWholeChain`. Seed active, finished and Strong rows with notes, overrides, sides and import keys. Assert identical IDs, timestamps, values and indexes, null gym references and empty new tables.
-- [ ] In `data/BuhatDatabaseTest.kt` cover duplicate gym names, missing gym references, duplicate pending positions and deletion cascades. Run the targeted migration test after generating the schema and before accepting the migration.
-- [ ] Add the two entities and one nullable column from 4.10.1. Register `MIGRATION_4_5` in `AppContainer.kt` and retain schemas 1–4. Generate `app/schemas/com.buhat.tracker.data.local.BuhatDatabase/5.json` through Room. Verify fresh and migrated databases match. Do not use destructive fallback.
-- [ ] In `data/ProfileSettingsStoreTest.kt` and `ui/ScreenTest.kt` cover unset, set, change, clear and recreation. Extend `ProfileStore`, `ProfileEditorScreen` and their constructors without erasing other profile fields.
-- [ ] Extend `data/BackupTest.kt`, `data/BackupRepositoryTest.kt` and `ui/BackupScreenTest.kt` before changing `Backup.kt` and repository mappings. Keep genuine v1–3 fixtures. Change future-version tests that currently reject 4 to use `BACKUP_FORMAT_VERSION + 1`. Update the current export expectation from 3 to 4.
-- [ ] Test v4 round trips including an unused gym. Reject missing keys, malformed IDs, unknown level, duplicate normalized names and dangling gym references before replacement. Retest active export/import guards, Strong duplicate skipping and recovery.
+- [x] In `data/MigrationTest.kt`, add `migrate4To5KeepsSessionsAndDefaultsGym` and `migrate1To5RunsTheWholeChain`. Seed active, finished and Strong rows with notes, overrides, sides and import keys. Assert identical IDs, timestamps, values and indexes, null gym references and empty new tables.
+- [x] In `data/BuhatDatabaseTest.kt` cover duplicate gym names, missing gym references, duplicate pending positions and deletion cascades. Run the targeted migration test after generating the schema and before accepting the migration.
+- [x] Add the two entities and one nullable column from 4.10.1. Register `MIGRATION_4_5` in `AppContainer.kt` and retain schemas 1–4. Generate `app/schemas/com.buhat.tracker.data.local.BuhatDatabase/5.json` through Room. Verify fresh and migrated databases match. Do not use destructive fallback.
+- [x] In `data/ProfileSettingsStoreTest.kt` and `ui/ScreenTest.kt` cover unset, set, change, clear and recreation. Extend `ProfileStore`, `ProfileEditorScreen` and their constructors without erasing other profile fields.
+- [x] Extend `data/BackupTest.kt`, `data/BackupRepositoryTest.kt` and `ui/BackupScreenTest.kt` before changing `Backup.kt` and repository mappings. Keep genuine v1–3 fixtures. Change future-version tests that currently reject 4 to use `BACKUP_FORMAT_VERSION + 1`. Update the current export expectation from 3 to 4.
+- [x] Test v4 round trips including an unused gym. Reject missing keys, malformed IDs, unknown level, duplicate normalized names and dangling gym references before replacement. Retest active export/import guards, Strong duplicate skipping and recovery.
 
 **Acceptance:** Both upgrade paths pass. Legacy sessions stay Unassigned, level stays unset, a named session resolves to its original gym after restore, and invalid imports leave local data intact. Block the next phase if either migration or backup validation fails. Older app builds cannot read v4 exports.
+
+**Result (automated):** `bb01ff6` implements schema 5, backup format 4 and Profile training level. The pre-Phase 30 isolated run passed 176 unit tests and 327 device tests, 0 failed, 0 skipped. Migration, validation, rollback and format 1–4 restore tests passed. No real-device 1.3.0 upgrade or restore was run.
 
 ### Phase 30 - Choose a gym and correct workout history
 
@@ -1809,12 +1811,14 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [ ] Add cross-gym fixtures to `data/ExerciseHistoryQueryTest.kt`, `data/SessionRepositoryTest.kt` and `data/HistoryRepositoryTest.kt`. Include a newer workout at B, an older one at A, a different template at A, and an Unassigned workout. Test both previous-set settings before updating DAO projections, repository mappings and candidate selection.
-- [ ] Implement `observeGyms()`, `createGym(name: String): String`, the start contract and `assignGym` from 4.10.2. Retain explicit null for Unassigned in fixtures. Serialize session writes. Validate and update selected IDs atomically, including selections exceeding a single SQLite bind limit.
-- [ ] Add the same picker to both start paths and History correction. Show the current assignment in Active, History and Summary. Preserve resume, cancel, discard, retry, and both template-save choices. Update start helpers in `ui/ActiveWorkoutTest.kt`, `ProgressScreenTest.kt`, `RestTimerTest.kt`, `SettingsScreenTest.kt`, `ScreenTest.kt` and `WorkoutSummaryScreenTest.kt` to choose a gym explicitly.
-- [ ] In `data/StrongImportRepositoryTest.kt` and `ui/ProgressScreenTest.kt`, assign two imported workouts, correct one, then repeat the import. Check the same identities and no duplicates. Exercise stale selection, cancellation and failed-write rollback.
+- [x] Add cross-gym fixtures to `data/ExerciseHistoryQueryTest.kt`, `data/SessionRepositoryTest.kt` and `data/HistoryRepositoryTest.kt`. Include a newer workout at B, an older one at A, a different template at A, and an Unassigned workout. Test both previous-set settings before updating DAO projections, repository mappings and candidate selection.
+- [x] Implement `observeGyms()`, `createGym(name: String): String`, the start contract and `assignGym` from 4.10.2. Retain explicit null for Unassigned in fixtures. Serialize session writes. Validate and update selected IDs atomically, including selections exceeding a single SQLite bind limit.
+- [x] Add the same picker to both start paths and History correction. Show the current assignment in Active, History and Summary. Preserve resume, cancel, discard, retry, and both template-save choices. Update start helpers in `ui/ActiveWorkoutTest.kt`, `ProgressScreenTest.kt`, `RestTimerTest.kt`, `SettingsScreenTest.kt`, `ScreenTest.kt` and `WorkoutSummaryScreenTest.kt` to choose a gym explicitly.
+- [x] In `data/StrongImportRepositoryTest.kt` and `ui/ProgressScreenTest.kt`, assign two imported workouts, correct one, then repeat the import. Check the same identities and no duplicates. Exercise stale selection, cancellation and failed-write rollback.
 
 **Acceptance:** A's 80 kg × 10 in a 6–10 range yields 82.5 kg × 6 even if B logged 100 kg more recently. A new gym gets a blank first weight. Unassigned never supplies A or B. Canceling a replacement start preserves the active workout and rest. Assigning a gym changes no performed values.
+
+**Result (automated):** Full isolated runner on 2026-12-21: 176 unit tests and 339 device tests, 0 failed, 0 skipped, INTERNET permission absent, `RESULT: PASS`. Phase 30 adds 12 net new device tests: A's 80 kg × 10 yields 82.5 kg × 6 despite a newer 100 kg B workout, first-visit and Unassigned isolation, both previous-set settings and tied session IDs, gym validation and last-use order, explicit start and correction pickers, 1,001-workout atomic correction, stale/active rejection, cancellation and failed-commit rest preservation, Summary labels, and Strong reimport identity. No schema or backup change. No physical-phone UI check was run.
 
 ### Phase 31 - Open the active lift and isolate gym records
 
@@ -1959,10 +1963,10 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 ### New-work uncertainty map (Phases 29–35)
 
-- **Settled facts:** Release 1.3.0 uses Room 4, backup 3, a single muscle group per exercise and separate Home/Progress history paths. The exercise's working target and last-session reference share a source. File references in section 4.10 come from local inspection.
+- **Settled facts:** Release 1.3.0 uses Room 4 and backup 3. Phases 29–30 implement Room 5, backup 4, saved gyms, explicit assignment and gym-scoped references, prefill and targets. A single muscle group per exercise and separate Home/Progress history paths remain. The exercise's working target and last-session reference share a source. File references in section 4.10 come from local inspection.
 - **Settled decisions:** The Phases 29–35 table in section 3 records Q1–Q14. Arrows and plateaus supplement the existing double-progression rule. Both monthly review and muscle distribution are included.
 - **Questions:** No product decisions remain open. Section 3 distinguishes implementation assumptions from confirmed decisions.
-- **Still unchecked:** Migration, actual use with two gyms, performance with a large imported history and all new tests. If monthly review stalls on a large import, measure before switching to bounded month queries seeded with per-gym prior bests. Keep the same fixture as the acceptance gate.
+- **Still unchecked:** Physical-phone use with two gyms, a real-device 1.3.0 upgrade and restore, performance with a large imported history, and Phases 31–35. If monthly review stalls on a large import, measure before switching to bounded month queries seeded with per-gym prior bests. Keep the same fixture as the acceptance gate.
 - **Excluded:** Implementation and release during planning. See section 2 for product exclusions.
 
 ### Release 1.3.0 uncertainty map (Phases 24–28)
@@ -2039,7 +2043,7 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 - The finish prompt changes existing reorder behavior. The "This workout only" option keeps it safe.
 - The Room migration must be tested over the installed release, not only on a fresh test database.
 - Mixed units make screenshots and support questions harder; every weight string must include its unit.
-- Format 3 is one-way for backups. Friends on older builds cannot import new files, so the release note must say to update first.
+- Format 4 is one-way for backups. Friends on older builds cannot import new files, so the release note must say to update first.
 - Phase 19 continues in `ActiveWorkoutScreen.kt`; keep the existing finish prompt and structure-dirty paths intact.
 - OEM battery management may delay or suppress the alarm on some phones. Phase 4 tests this; foreground service is the fallback.
 - Per-set progression can produce different weights across sets in one session. This is intentional, but confirm it feels right after the first real workout.
@@ -2048,7 +2052,7 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 
 ### Next step
 
-**Phase 29:** Once implementation is authorized, run the isolated baseline below, then start with `migrate4To5KeepsSessionsAndDefaultsGym` in `data/MigrationTest.kt`. Use the 1.3.0 schema and a verified backup for upgrade checks.
+**Phase 31:** Implement the Active → Progress selection and gym isolation of lift records. Keep Phases 30–31 together for user-facing delivery to avoid mixed charts. Phase 30's full isolated run on 2026-12-21 passed 176 unit tests and 339 device tests, 0 failed, 0 skipped, with INTERNET permission absent.
 
 Release 1.3.0 is complete and exported at `C:\Users\Admin\Downloads\buhat-1.3.0.apk` (SHA-256 `609D95572A9EC7CACDCDBBA9D3FA7F4F8054911B83984472DE63F8E3A57B538C`).
 

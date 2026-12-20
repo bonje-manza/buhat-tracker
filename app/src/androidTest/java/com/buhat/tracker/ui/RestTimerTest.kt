@@ -1,6 +1,9 @@
 package com.buhat.tracker.ui
 
 import android.Manifest
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.compose.setContent
 import androidx.room.withTransaction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -18,6 +21,8 @@ import com.buhat.tracker.BuhatApplication
 import com.buhat.tracker.MainActivity
 import com.buhat.tracker.data.Settings
 import com.buhat.tracker.data.seededId
+import com.buhat.tracker.timer.RestTimer
+import com.buhat.tracker.ui.theme.BuhatTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -66,6 +71,8 @@ class RestTimerTest {
         compose.onNodeWithTag("tab-Workouts").performClick()
         awaitTag("start-workout-Push Day A")
         compose.onNodeWithTag("start-workout-Push Day A").performClick()
+        awaitTag("gym-choice-unassigned")
+        compose.onNodeWithTag("gym-choice-unassigned").performClick()
         awaitTag("weight-input")
     }
 
@@ -296,7 +303,7 @@ class RestTimerTest {
     }
 
     @Test
-    fun discardAndStartFailureStillCancelsTheOldRest() {
+    fun cancelledOrFailedReplacementPreservesTheOldWorkoutAndRest() {
         startPushDayA()
         logWorkingSet()
         awaitTag("rest-card")
@@ -313,17 +320,66 @@ class RestTimerTest {
         awaitTag("start-workout-Pull Day A")
         compose.onNodeWithTag("start-workout-Pull Day A").performClick()
         awaitText("Workout in progress")
+        val active = runBlocking { container.repository.activeSession().first()!! }
+        val rest = runBlocking { container.settingsStore.settings.first().restEndsAt }
+        compose.onNodeWithTag("discard-and-start").performClick()
+        awaitTag("gym-cancel")
+        compose.onNodeWithTag("gym-cancel").performClick()
+        assertEquals(active, runBlocking { container.repository.activeSession().first() })
+        assertEquals(rest, runBlocking { container.settingsStore.settings.first().restEndsAt })
+        compose.onNodeWithTag("start-workout-Pull Day A").performClick()
+        awaitText("Workout in progress")
         runBlocking {
             container.database.dao().deleteTemplates(listOf(seededId("template", "Pull Day A")))
         }
         compose.onNodeWithTag("discard-and-start").performClick()
+        awaitTag("gym-choice-unassigned")
+        compose.onNodeWithTag("gym-choice-unassigned").performClick()
         awaitText("Template not found.")
 
-        compose.waitUntil(5_000) {
-            notifications.activeNotifications.none {
-                it.id == com.buhat.tracker.timer.ONGOING_NOTIFICATION_ID
-            } && alarms.nextAlarmClock == null
+        assertEquals(active, runBlocking { container.repository.activeSession().first() })
+        assertEquals(rest, runBlocking { container.settingsStore.settings.first().restEndsAt })
+        assertTrue(notifications.activeNotifications.any { it.id == com.buhat.tracker.timer.ONGOING_NOTIFICATION_ID })
+        assertEquals(rest, alarms.nextAlarmClock?.triggerTime)
+    }
+
+    @Test
+    fun replacementOpensTheSavedWorkoutWhenAlarmCleanupFails() {
+        val repo = container.repository
+        val gym = runBlocking {
+            repo.startSession(seededId("template", "Push Day A"), null)
+            repo.createGym("North")
         }
+        var failNext = true
+        val context = object : ContextWrapper(compose.activity.applicationContext) {
+            override fun getApplicationContext(): Context = this
+            override fun getSystemService(name: String): Any? {
+                if (name == Context.ALARM_SERVICE && failNext) {
+                    failNext = false
+                    throw SecurityException("Alarm service unavailable")
+                }
+                return super.getSystemService(name)
+            }
+        }
+        val timer = RestTimer(context, container.settingsStore)
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                BuhatTheme {
+                    BuhatApp(repo, container.profileStore, timer, container.backupController, container.diagnosticsController)
+                }
+            }
+        }
+        compose.onNodeWithTag("tab-Workouts").performClick()
+        awaitTag("start-workout-Pull Day A")
+        compose.onNodeWithTag("start-workout-Pull Day A").performClick()
+        awaitTag("discard-and-start")
+        compose.onNodeWithTag("discard-and-start").performClick()
+        awaitTag("gym-choice-$gym")
+        compose.onNodeWithTag("gym-choice-$gym").performClick()
+        awaitTag("active-template")
+        awaitText("North")
+        assertTrue(!failNext)
+        assertEquals(gym, runBlocking { repo.activeSession().first()!!.gymId })
     }
 
     @Test
@@ -343,14 +399,13 @@ class RestTimerTest {
         awaitTag("start-workout-Pull Day A")
         compose.onNodeWithTag("start-workout-Pull Day A").performClick()
         awaitText("Workout in progress")
-        runBlocking {
-            container.database.dao().deleteTemplates(listOf(seededId("template", "Pull Day A")))
-        }
+        compose.onNodeWithTag("discard-and-start").performClick()
+        awaitTag("gym-choice-unassigned")
         val databaseBlock = blockDatabaseWrites()
 
         try {
-            compose.onNodeWithTag("discard-and-start").performClick()
-            compose.onNodeWithTag("tab-Home").performClick()
+            compose.onNodeWithTag("gym-choice-unassigned").performClick()
+            compose.activityRule.scenario.recreate()
         } finally {
             releaseDatabaseWrites(databaseBlock)
         }
@@ -361,6 +416,12 @@ class RestTimerTest {
                     it.id == com.buhat.tracker.timer.ONGOING_NOTIFICATION_ID
                 } && alarms.nextAlarmClock == null
         }
+        assertEquals("Pull Day A", runBlocking { container.repository.activeSession().first()!!.templateNameSnapshot })
+        awaitTag("tab-Active")
+        compose.onNodeWithTag("gym-choice-unassigned").assertDoesNotExist()
+        compose.onNodeWithTag("tab-Active").performClick()
+        awaitTag("active-template")
+        awaitText("Pull Day A")
     }
 
     @Test

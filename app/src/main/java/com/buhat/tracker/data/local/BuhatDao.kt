@@ -27,6 +27,15 @@ interface BuhatDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertGyms(gyms: List<Gym>): List<Long>
 
+    @Query("""
+        SELECT g.* FROM Gym g LEFT JOIN WorkoutSession s ON s.gymId = g.id
+        GROUP BY g.id ORDER BY MAX(s.startedAt) DESC, g.nameLower
+    """)
+    fun observeGyms(): Flow<List<Gym>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM Gym WHERE id = :id)")
+    suspend fun gymExists(id: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSessions(sessions: List<WorkoutSession>): List<Long>
 
@@ -143,6 +152,9 @@ interface BuhatDao {
     @Query("SELECT * FROM WorkoutSession WHERE status = 'ACTIVE' LIMIT 1")
     fun observeActiveSession(): Flow<WorkoutSession?>
 
+    @Query("SELECT * FROM WorkoutSession ORDER BY status = 'ACTIVE' DESC, startedAt DESC, id DESC LIMIT 1")
+    fun observeCurrentOrLastWorkout(): Flow<WorkoutSession?>
+
     @Query("SELECT * FROM WorkoutSession WHERE status = 'ACTIVE' LIMIT 1")
     suspend fun activeSession(): WorkoutSession?
 
@@ -167,7 +179,13 @@ interface BuhatDao {
     suspend fun updateSession(session: WorkoutSession)
 
     @Query("DELETE FROM WorkoutSession WHERE id = :id")
-    suspend fun deleteSessionById(id: String)
+    suspend fun deleteSessionById(id: String): Int
+
+    @Query("""
+        UPDATE WorkoutSession SET gymId = :gymId
+        WHERE status = 'FINISHED' AND id IN (:ids) AND (:checkGym = 0 OR gymId IS :previousGym)
+    """)
+    suspend fun assignGym(ids: List<String>, gymId: String?, checkGym: Boolean, previousGym: String?): Int
 
     @Query("SELECT * FROM SessionExercise WHERE sessionId = :sessionId ORDER BY position")
     fun observeSessionExercises(sessionId: String): Flow<List<SessionExercise>>
@@ -210,7 +228,7 @@ interface BuhatDao {
 
     @Query(
         """
-        SELECT s.id AS sessionId, s.templateIdSnapshot AS templateIdSnapshot,
+        SELECT s.id AS sessionId, s.gymId, s.templateIdSnapshot AS templateIdSnapshot,
                s.templateNameSnapshot AS templateNameSnapshot,
                s.finishedAt AS finishedAt, se.exerciseId AS exerciseId,
                ls.id AS setId, ls.setType AS setType, ls.workingIndex AS workingIndex,
@@ -223,14 +241,14 @@ interface BuhatDao {
         JOIN SessionExercise se ON se.sessionId = s.id
         JOIN LoggedSet ls ON ls.sessionExerciseId = se.id
         WHERE s.status = 'FINISHED' AND se.exerciseId = :exerciseId
-        ORDER BY s.finishedAt, ls.completedAt
+        ORDER BY s.finishedAt, s.id, ls.completedAt, ls.id
         """,
     )
     fun observeHistoryRowsFor(exerciseId: String): Flow<List<HistorySetRow>>
 
     @Query(
         """
-        SELECT s.id AS sessionId, s.templateIdSnapshot AS templateIdSnapshot,
+        SELECT s.id AS sessionId, s.gymId, s.templateIdSnapshot AS templateIdSnapshot,
                s.templateNameSnapshot AS templateNameSnapshot,
                s.finishedAt AS finishedAt, se.exerciseId AS exerciseId,
                ls.id AS setId, ls.setType AS setType, ls.workingIndex AS workingIndex,
@@ -242,12 +260,13 @@ interface BuhatDao {
         FROM WorkoutSession s
         JOIN SessionExercise se ON se.sessionId = s.id
         JOIN LoggedSet ls ON ls.sessionExerciseId = se.id
-        WHERE s.status = 'FINISHED' AND se.exerciseId = :exerciseId
+        WHERE s.status = 'FINISHED' AND s.gymId IS :gymId AND se.exerciseId = :exerciseId
           AND (
             s.id IN (
                 SELECT latest.id FROM WorkoutSession latest
                 JOIN SessionExercise latestSe ON latestSe.sessionId = latest.id
                 WHERE latest.status = 'FINISHED' AND latestSe.exerciseId = :exerciseId
+                  AND latest.gymId IS :gymId
                   AND EXISTS(SELECT 1 FROM LoggedSet latestSet WHERE latestSet.sessionExerciseId = latestSe.id)
                 ORDER BY latest.finishedAt DESC, latest.id DESC
                 LIMIT 1
@@ -256,20 +275,21 @@ interface BuhatDao {
                 SELECT matching.id FROM WorkoutSession matching
                 JOIN SessionExercise matchingSe ON matchingSe.sessionId = matching.id
                 WHERE matching.status = 'FINISHED' AND matchingSe.exerciseId = :exerciseId
+                  AND matching.gymId IS :gymId
                   AND matching.templateIdSnapshot = :templateIdSnapshot
                   AND EXISTS(SELECT 1 FROM LoggedSet matchingSet WHERE matchingSet.sessionExerciseId = matchingSe.id)
                 ORDER BY matching.finishedAt DESC, matching.id DESC
                 LIMIT 1
             )
           )
-        ORDER BY s.finishedAt, ls.completedAt
+        ORDER BY s.finishedAt, s.id DESC, ls.completedAt, ls.id
         """,
     )
-    fun observeLatestHistoryRowsFor(exerciseId: String, templateIdSnapshot: String): Flow<List<HistorySetRow>>
+    fun observeLatestHistoryRowsFor(exerciseId: String, templateIdSnapshot: String, gymId: String?): Flow<List<HistorySetRow>>
 
     @Query(
         """
-        SELECT s.id AS sessionId, s.templateIdSnapshot AS templateIdSnapshot,
+        SELECT s.id AS sessionId, s.gymId, s.templateIdSnapshot AS templateIdSnapshot,
                s.templateNameSnapshot AS templateNameSnapshot,
                s.finishedAt AS finishedAt, se.exerciseId AS exerciseId,
                ls.id AS setId, ls.setType AS setType, ls.workingIndex AS workingIndex,
@@ -282,7 +302,7 @@ interface BuhatDao {
         JOIN SessionExercise se ON se.sessionId = s.id
         JOIN LoggedSet ls ON ls.sessionExerciseId = se.id
         WHERE s.status = 'FINISHED' AND s.finishedAt >= :cutoffMillis
-        ORDER BY s.finishedAt, s.id, se.position, ls.completedAt
+        ORDER BY s.finishedAt, s.id, se.position, ls.completedAt, ls.id
         """,
     )
     fun observeHistoryRowsSince(cutoffMillis: Long): Flow<List<HistorySetRow>>
@@ -411,6 +431,7 @@ data class ProfileStats(
 
 data class HistorySetRow(
     val sessionId: String,
+    val gymId: String?,
     val templateIdSnapshot: String,
     val templateNameSnapshot: String,
     val finishedAt: Long?,

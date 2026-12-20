@@ -79,7 +79,7 @@ class UpdatePromptTest {
     fun activeWorkoutDisablesExport() {
         compose.waitForIdle()
         runBlocking {
-            container.repository.startSession(seededId("template", "Push Day A"))
+            container.repository.startSession(seededId("template", "Push Day A"), null)
             // Keep Room's first active-session result pending while the update dialog opens.
             val entered = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()

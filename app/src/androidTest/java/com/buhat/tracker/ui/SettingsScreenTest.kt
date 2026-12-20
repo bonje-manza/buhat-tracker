@@ -168,6 +168,9 @@ class SettingsScreenTest {
         compose.onNodeWithTag("tab-Workouts").performClick()
         awaitTag("start-workout-Push Day A")
         compose.onNodeWithTag("start-workout-Push Day A").performClick()
+        awaitTag("gym-choice-unassigned")
+        compose.onNodeWithTag("gym-choice-unassigned").performClick()
+        awaitTag("weight-input")
         compose.onNodeWithTag("tab-Home").performClick()
         awaitTag("settings-button")
         compose.onNodeWithTag("settings-button").performClick()
@@ -185,11 +188,11 @@ class SettingsScreenTest {
             val a = seededId("template", "Push Day A")
             val b = repo.duplicateTemplate(a)
             for ((template, weight) in listOf(a to 80.0, b to 60.0)) {
-                val session = repo.startSession(template)
+                val session = repo.startSession(template, null)
                 repo.logSet(repo.sessionExercises(session).first().first().id, SetType.WORKING, weight, 7, 2)
                 repo.finishSession(session)
             }
-            decodeBackup(repo.exportBackup()).also { repo.startSession(a) }
+            decodeBackup(repo.exportBackup()).also { repo.startSession(a, null) }
         }
         compose.onNodeWithTag("tab-Active").performClick()
         awaitText("target-value", "60 kg × 8")
@@ -223,10 +226,10 @@ class SettingsScreenTest {
         val sessionExerciseId = runBlocking {
             container.settingsStore.update { it.copy(unit = WeightUnit.LB, restWorkingSeconds = 0) }
             val template = seededId("template", "Push Day A")
-            val previous = repo.startSession(template)
+            val previous = repo.startSession(template, null)
             repo.logSet(repo.sessionExercises(previous).first().first().id, SetType.WORKING, 80.0, 7, 2)
             repo.finishSession(previous)
-            val current = repo.startSession(template)
+            val current = repo.startSession(template, null)
             repo.sessionExercises(current).first().first().id
         }
         compose.onNodeWithTag("tab-Active").performClick()
