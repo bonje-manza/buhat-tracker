@@ -98,7 +98,7 @@ fun HomeScreen(
     backupController: BackupController,
     onOpenProfile: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenProgress: (String?) -> Unit,
+    onOpenProgress: (ProgressSelection?) -> Unit,
 ) {
     var attempt by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf(false) }
@@ -165,8 +165,10 @@ fun HomeScreen(
             ?: recent.firstOrNull()
         val exerciseRow = dashboard.exercises.firstOrNull { it.id == exercise?.exerciseId }
         val exerciseUnit = exerciseRow?.effectiveUnit(loaded.unit) ?: loaded.unit
-        var sideChoice by rememberSaveable(exercise?.exerciseId) { mutableStateOf<SetSide?>(null) }
-        val latestSide = dashboard.window.flatMap { it.exercises }
+        val gymId = dashboard.latest?.gymId
+        val gymHistory = remember(dashboard.window, gymId) { dashboard.window.filter { it.gymId == gymId } }
+        var sideChoice by rememberSaveable(exercise?.exerciseId, gymId) { mutableStateOf<SetSide?>(null) }
+        val latestSide = gymHistory.flatMap { it.exercises }
             .filter { it.exerciseId == exercise?.exerciseId }.flatMap { it.sets }
             .filter { it.side != null }.maxByOrNull { it.completedAt }?.side ?: SetSide.LEFT
         val side = (sideChoice ?: latestSide).takeIf { exerciseRow?.isUnilateral == true }
@@ -267,7 +269,8 @@ fun HomeScreen(
         Spacer(Modifier.height(24.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Dashboard", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = { onOpenProgress(exercise?.exerciseId) }, modifier = Modifier.testTag("view-progress")) {
+            TextButton(onClick = { onOpenProgress(exercise?.let { ProgressSelection(it.exerciseId, gymId, side) }) },
+                modifier = Modifier.testTag("view-progress")) {
                 Text("View progress")
             }
         }
@@ -302,7 +305,7 @@ fun HomeScreen(
                         selectedContentColor = MaterialTheme.colorScheme.onSecondary)
                     Spacer(Modifier.height(12.dp))
                 }
-                StrengthTrend(e1rmTrend(dashboard.window, exercise.exerciseId, HOME_WINDOW_DAYS, now, side),
+                StrengthTrend(e1rmTrend(gymHistory, exercise.exerciseId, HOME_WINDOW_DAYS, now, side),
                     exercise.exerciseNameSnapshot, "3M", exerciseUnit, "home")
             }
         }

@@ -266,7 +266,7 @@ class AnalyticsTest {
             session("window", now - 5 * DAY, "squat" to listOf(set("window-first", 80.0, 5, at = 2))),
         )
         val window = history.filter { it.finishedAt >= homeWindowStart(now) }
-        val seed = mapOf("squat" to e1rm(100.0, 5)!!)
+        val seed = mapOf(LiftKey(null, "squat", null) to 116.66666666666667)
 
         assertEquals(setOf("window-first"), prSetIds(window))
         assertEquals(emptySet<String>(), prSetIds(window, seed))
@@ -274,12 +274,38 @@ class AnalyticsTest {
 
     @Test
     fun seededTieIsNotAPrAndOnlyAStrictlyGreaterSetIs() {
-        val seed = mapOf("bench" to e1rm(100.0, 5)!!)
+        val seed = mapOf(LiftKey(null, "bench", null) to 116.66666666666667)
         val tie = listOf(session("tie", NOW, "bench" to listOf(set("tie-set", 100.0, 5, at = 1))))
         val above = listOf(session("above", NOW, "bench" to listOf(set("above-set", 100.0, 6, at = 2))))
 
         assertEquals(emptySet<String>(), prSetIds(tie, seed))
         assertEquals(setOf("above-set"), prSetIds(above, seed))
+    }
+
+    @Test
+    fun lighterFirstSetsAtAnotherGymAndUnassignedEarnIndependentPrs() {
+        val history = listOf(
+            session("old", NOW - 95 * DAY, "bench" to listOf(set("north", 100.0, 6))).copy(gymId = "a"),
+            session("first", NOW - 2 * DAY, "bench" to listOf(set("south", 60.0, 6))).copy(gymId = "b"),
+            session("legacy", NOW - DAY, "bench" to listOf(set("unassigned", 40.0, 6))),
+            session("again", NOW, "bench" to listOf(set("below", 90.0, 6))).copy(gymId = "a"),
+        )
+
+        // 120 kg at North only rules out the later 108 kg there.
+        assertEquals(setOf("north", "south", "unassigned"), prSetIds(history))
+        assertEquals(2.0, fourWeekStats(history, NOW).newPrs.current, 0.0)
+    }
+
+    @Test
+    fun reversedHistoryAndRepeatedOccurrencesAwardTheSamePrsInChronologicalOrder() {
+        val early = session("a", NOW,
+            "bench" to listOf(set("heavy", 90.0, 6, at = 2)),
+            "bench" to listOf(set("first", 60.0, 6, at = 1)),
+        ).copy(gymId = "north")
+        val late = session("b", NOW, "bench" to listOf(set("tie", 90.0, 6))).copy(gymId = "north")
+
+        // Both sets in a improve, then b ties a. History supplies newest sessions first.
+        assertEquals(setOf("first", "heavy"), prSetIds(listOf(late, early)))
     }
 
     @Test
@@ -351,7 +377,7 @@ class AnalyticsTest {
     }
 
     @Test
-    fun seededPrMapUsesTheSideKey() {
+    fun seededPrMapUsesTheLiftKey() {
         val history = listOf(
             session(
                 "session", NOW,
@@ -361,7 +387,7 @@ class AnalyticsTest {
                 ),
             ),
         )
-        val seed = mapOf(sideKey("bench", SetSide.LEFT) to e1rm(100.0, 5)!!)
+        val seed = mapOf(LiftKey(null, "bench", SetSide.LEFT) to 116.66666666666667)
 
         assertEquals(setOf("right"), prSetIds(history, seed))
     }
@@ -381,12 +407,10 @@ class AnalyticsTest {
             session("future", now + DAY, "bench" to listOf(set("future", 500.0, 1, at = 7))),
         )
         val window = full.filter { it.finishedAt in homeWindowStart(now)..now }
-        val seed = full.filter { it.finishedAt < priorWindowStart(now) }
-            .flatMap { session -> session.exercises.flatMap { exercise -> exercise.sets.map { exercise.exerciseId to it } } }
-            .filter { (_, set) -> set.setType.countsForProgression }
-            .mapNotNull { (exerciseId, set) -> e1rm(set.weightKg, set.reps)?.let { exerciseId to it } }
-            .groupBy({ it.first }, { it.second })
-            .mapValues { it.value.max() }
+        val seed = mapOf(
+            LiftKey(null, "bench", null) to 120.0,
+            LiftKey(null, "squat", null) to 106.66666666666666,
+        )
 
         assertEquals(fourWeekStats(full, now), fourWeekStats(window, now, seed))
     }

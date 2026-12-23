@@ -60,6 +60,27 @@ class PrRecomputeTest {
     }
 
     @Test
+    fun movingDeletingAndRestoringARecordRecomputesBothGyms() = runBlocking {
+        val repo = container.repository
+        val north = repo.createGym("North")
+        val south = repo.createGym("South")
+        val (old, record) = recordSet(100.0, 6, daysAgo = 100)
+        val (a, lighterA) = recordSet(90.0, 6, daysAgo = 2)
+        val (b, lighterB) = recordSet(60.0, 6, daysAgo = 1)
+        repo.assignGym(setOf(old, a), north)
+        repo.assignGym(setOf(b), south)
+        val backup = repo.exportBackup()
+
+        assertEquals(setOf(record, lighterB), currentPrs())
+        repo.assignGym(setOf(old), south)
+        assertEquals(setOf(record, lighterA), currentPrs())
+        repo.deleteFinishedSession(old)
+        assertEquals(setOf(lighterA, lighterB), currentPrs())
+        repo.importBackup(backup)
+        assertEquals(setOf(record, lighterB), currentPrs())
+    }
+
+    @Test
     fun editingALaterSetAboveAndBelowTheEarlierRecordMovesTheBadge() = runBlocking {
         val (_, early) = recordSet(100.0, 6, daysAgo = 10)
         val (_, later) = recordSet(80.0, 10, daysAgo = 1)

@@ -19,6 +19,7 @@ import com.buhat.tracker.data.local.WorkoutStatus
 import com.buhat.tracker.domain.ContentValidationException
 import com.buhat.tracker.domain.HistoryExercise
 import com.buhat.tracker.domain.HistorySession
+import com.buhat.tracker.domain.LiftKey
 import com.buhat.tracker.domain.LoggedSetRecord
 import com.buhat.tracker.domain.MAX_NOTE_LENGTH
 import com.buhat.tracker.domain.PreviousSetSource
@@ -37,7 +38,6 @@ import com.buhat.tracker.domain.priorWindowStart
 import com.buhat.tracker.domain.renumberWorkingSets
 import com.buhat.tracker.domain.restEndsAt
 import com.buhat.tracker.domain.restSecondsFor
-import com.buhat.tracker.domain.sideKey
 import com.buhat.tracker.domain.validateExerciseName
 import com.buhat.tracker.domain.validatePrescription
 import com.buhat.tracker.domain.validateSet
@@ -79,7 +79,7 @@ data class HomeDashboard(
     val profileStats: ProfileStats,
     val latest: HistorySession?,
     val window: List<HistorySession>,
-    val bestBefore: Map<String, Double>,
+    val bestBefore: Map<LiftKey, Double>,
     val exercises: List<Exercise>,
 )
 
@@ -540,7 +540,7 @@ class BuhatRepository(
             profileStats = stats,
             latest = latest?.toHistorySession(),
             window = rows.toHistorySessions(),
-            bestBefore = best.associate { sideKey(it.exerciseId, it.side) to it.bestE1rm },
+            bestBefore = best.associate { LiftKey(it.gymId, it.exerciseId, it.side) to it.bestE1rm },
             exercises = exercises,
         )
     }.flowOn(Dispatchers.Default)

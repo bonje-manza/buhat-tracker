@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -109,6 +110,7 @@ import com.buhat.tracker.ui.components.BuhatSegmentedControl
 import com.buhat.tracker.ui.components.SetTypeBadge
 import com.buhat.tracker.ui.components.label
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
@@ -128,8 +130,16 @@ fun ActiveWorkoutScreen(
     restTimer: RestTimer,
     onStartWorkout: () -> Unit,
     onOpenSummary: (String, Boolean) -> Unit,
+    onProgressRequested: ((ProgressSelection?) -> Unit)? = null,
 ) {
-    val session by remember(repository) { repository.activeSession() }.collectAsState(null)
+    var session by remember(repository) { mutableStateOf<WorkoutSession?>(null) }
+    var sessionLoaded by remember(repository) { mutableStateOf(false) }
+    LaunchedEffect(repository) {
+        repository.activeSession().collect {
+            session = it
+            sessionLoaded = true
+        }
+    }
     val notes: WorkoutNotes = viewModel(key = "workout-notes-${session?.id}")
     val scope = rememberCoroutineScope()
     var finishPromptOpen by remember { mutableStateOf(false) }
@@ -189,7 +199,10 @@ fun ActiveWorkoutScreen(
     ) {
         Spacer(Modifier.height(24.dp))
         val current = session
-        if (current == null) {
+        if (!sessionLoaded) {
+            Text("Loading...")
+        } else if (current == null) {
+            if (onProgressRequested != null) SideEffect { onProgressRequested(null) }
             Text(
                 text = "Active",
                 color = MaterialTheme.colorScheme.onBackground,
@@ -201,11 +214,12 @@ fun ActiveWorkoutScreen(
             Button(onClick = onStartWorkout, modifier = Modifier.fillMaxWidth()) {
                 Text("Go to Workouts")
             }
-        } else {
+        } else key(current.id) {
             ActiveSession(
                 repository = repository,
                 restTimer = restTimer,
                 session = current,
+                onProgressRequested = onProgressRequested,
                 notes = notes,
                 finishPromptOpen = finishPromptOpen,
                 finishError = finishError,
@@ -229,6 +243,7 @@ private fun ActiveSession(
     repository: BuhatRepository,
     restTimer: RestTimer,
     session: WorkoutSession,
+    onProgressRequested: ((ProgressSelection?) -> Unit)?,
     notes: WorkoutNotes,
     finishPromptOpen: Boolean,
     finishError: String?,
@@ -237,8 +252,8 @@ private fun ActiveSession(
     onFinishPromptDismiss: () -> Unit,
     onFinish: (Boolean, () -> Unit) -> Unit,
 ) {
-    val exercises by remember(session.id) { repository.sessionExercises(session.id) }
-        .collectAsState(emptyList())
+    val rows by remember(session.id) { repository.sessionExercises(session.id) }.collectAsState(null)
+    val exercises = rows.orEmpty()
     val library by remember(repository) { repository.exercises() }.collectAsState(emptyList())
     val gyms by remember(repository) { repository.observeGyms() }.collectAsState(null)
     var selectedId by rememberSaveable(session.id) { mutableStateOf<String?>(null) }
@@ -249,14 +264,17 @@ private fun ActiveSession(
     val restEndsAt = settingsResult?.restEndsAt
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    val observedExercise by remember(selected?.exerciseId) {
-        selected?.let { repository.observeExercise(it.exerciseId) } ?: flowOf(null)
-    }.collectAsState(null)
-    val exerciseRow = observedExercise?.takeIf { it.id == selected?.exerciseId }
-
-    val sets by remember(selected?.id) {
-        selected?.let { repository.loggedSets(it.id) } ?: flowOf(emptyList())
-    }.collectAsState(emptyList())
+    // Null means loading. A deleted exercise and an empty set list are valid results.
+    var details by remember(selected?.id, selected?.exerciseId) {
+        mutableStateOf<Pair<Exercise?, List<LoggedSet>>?>(null)
+    }
+    LaunchedEffect(selected?.id, selected?.exerciseId) {
+        val row = selected ?: return@LaunchedEffect
+        combine(repository.observeExercise(row.exerciseId), repository.loggedSets(row.id), ::Pair)
+            .collect { details = it }
+    }
+    val exerciseRow = details?.first
+    val sets = details?.second.orEmpty()
     val candidates by remember(selected?.exerciseId, session.templateIdSnapshot, session.gymId) {
         selected?.let { repository.latestHistoryForExercise(it.exerciseId, session.templateIdSnapshot, session.gymId) }
             ?: flowOf(emptyList())
@@ -362,21 +380,23 @@ private fun ActiveSession(
     }
 
     val unilateral = exerciseRow?.isUnilateral == true
-    var sideChoice by rememberSaveable(session.id) { mutableStateOf<String?>(null) }
-    var sideChoiceSetId by rememberSaveable(session.id) { mutableStateOf<String?>(null) }
-    var lastSelectedId by rememberSaveable(session.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(selected?.id) {
-        val id = selected?.id
-        if (id != null && id != lastSelectedId) {
-            sideChoice = null
-            lastSelectedId = id
-        }
+    // Replacing an unlogged exercise keeps its occurrence ID.
+    val sideChoice = selected?.let {
+        rememberSaveable(it.id, it.exerciseId) { mutableStateOf<SetSide?>(null) }
     }
+    var sideChoiceSetId by rememberSaveable(session.id) { mutableStateOf<String?>(null) }
 
     val records = sets.map { it.toRecord() }
     val autoSide = defaultSide(records)
-    val side = sideChoice?.takeIf { sideChoiceSetId == sets.lastOrNull()?.id }?.let { SetSide.valueOf(it) } ?: autoSide
+    val side = sideChoice?.value?.takeIf { sideChoiceSetId == sets.lastOrNull()?.id } ?: autoSide
     val activeSide = side.takeIf { unilateral }
+    if (onProgressRequested != null && (rows?.isEmpty() == true || details != null)) {
+        SideEffect {
+            onProgressRequested(selected?.let {
+                ProgressSelection(it.exerciseId, session.gymId, activeSide, it.exerciseNameSnapshot)
+            })
+        }
+    }
     val workingCount = numberWorkingSets(records, activeSide).size
     val position = workingCount + 1
     val source = selected?.let {
@@ -947,7 +967,7 @@ private fun ActiveSession(
                 selectedIndex = if (side == SetSide.RIGHT) 1 else 0,
                 onSelect = { index ->
                     val picked = if (index == 0) SetSide.LEFT else SetSide.RIGHT
-                    sideChoice = picked.takeIf { it != autoSide }?.name
+                    sideChoice?.value = picked.takeIf { it != autoSide }
                     sideChoiceSetId = sets.lastOrNull()?.id
                 },
                 selectedColor = MaterialTheme.colorScheme.secondary,

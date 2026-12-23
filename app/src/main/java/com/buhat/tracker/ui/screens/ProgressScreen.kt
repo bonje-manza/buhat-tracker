@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -92,11 +93,19 @@ private data class ExerciseHistory(val exerciseId: String, val sessions: List<Hi
 
 private enum class ProgressMode { EXERCISE, HISTORY }
 
+data class ProgressSelection(
+    val exerciseId: String,
+    val gymId: String?,
+    val side: SetSide? = null,
+    val snapshotName: String? = null,
+    val followLatestGym: Boolean = false,
+) : java.io.Serializable
+
 @Composable
 fun ProgressScreen(
     repository: BuhatRepository,
-    selectedExerciseId: String?,
-    onSelectExercise: (String) -> Unit,
+    selectedLift: ProgressSelection?,
+    onSelectLift: (ProgressSelection) -> Unit,
     rangeIndex: Int,
     onSelectRange: (Int) -> Unit,
     onOpenSummary: (String) -> Unit,
@@ -121,18 +130,21 @@ fun ProgressScreen(
     var mode by rememberSaveable { mutableStateOf(ProgressMode.EXERCISE) }
     var selectedGyms by remember(mode) { mutableStateOf<Map<String, String?>?>(null) }
     var choosingGym by remember(mode) { mutableStateOf(false) }
+    var pickingGym by rememberSaveable { mutableStateOf(false) }
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var expandedId by rememberSaveable(selectedExerciseId) { mutableStateOf<String?>(null) }
+    val selectedExerciseId = selectedLift?.exerciseId
+    var expandedId by rememberSaveable(selectedExerciseId, selectedLift?.gymId) { mutableStateOf<String?>(null) }
     var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val loaded = data
     // Snapshots keep archived/deleted exercises selectable without consulting mutable library names.
-    val choices = remember(loaded) {
+    val choices = remember(loaded, selectedExerciseId, selectedLift?.snapshotName) {
         (loaded?.choices.orEmpty().map { it.exerciseId to it.exerciseName } +
-            loaded?.exercises.orEmpty().filter { it.archivedAt == null }.map { it.id to it.name })
+            loaded?.exercises.orEmpty().filter { it.archivedAt == null }.map { it.id to it.name } +
+            listOfNotNull(selectedLift?.snapshotName?.let { selectedLift.exerciseId to it }))
             .distinctBy { it.first }
     }
     // Prefer an exercise that has data when no explicit selection exists; skipped first exercises still stay pickable.
@@ -174,15 +186,20 @@ fun ProgressScreen(
     }
     val loadError = choicesFailed || historyFailed
     val historyRows = exerciseHistory?.takeIf { it.exerciseId == exerciseId }
-    val history = historyRows?.sessions.orEmpty()
+    val lift = selectedLift?.takeIf { it.exerciseId == exerciseId }
+        ?: ProgressSelection(exerciseId, null, followLatestGym = true)
+    // Restore can remove a named gym. An explicit Unassigned choice is always valid.
+    val missingGym = loaded != null && lift.gymId != null && loaded.gyms.none { it.id == lift.gymId }
+    val current = if (missingGym) lift.copy(gymId = null, side = null, followLatestGym = true) else lift
+    if (missingGym) LaunchedEffect(current) { onSelectLift(current) }
+    val gymId = if (current.followLatestGym) historyRows?.sessions?.lastOrNull()?.gymId else current.gymId
+    val history = remember(historyRows, gymId) { historyRows?.sessions.orEmpty().filter { it.gymId == gymId } }
     val unit = loaded?.unit ?: WeightUnit.KG
     val exerciseRow = loaded?.exercises?.firstOrNull { it.id == exerciseId }
     val exerciseUnit = exerciseRow?.effectiveUnit(unit) ?: unit
-    var sideExerciseId by rememberSaveable { mutableStateOf<String?>(null) }
-    var sideChoice by rememberSaveable { mutableStateOf<SetSide?>(null) }
     val latestSide = history.flatMap { it.exercises }.flatMap { it.sets }
         .filter { it.side != null }.maxByOrNull { it.completedAt }?.side ?: SetSide.LEFT
-    val side = (sideChoice.takeIf { sideExerciseId == exerciseId } ?: latestSide)
+    val side = (current.side ?: latestSide)
         .takeIf { exerciseRow?.isUnilateral == true }
     val ranges = listOf("1M", "3M", "1Y", "All")
     val rangeDays = listOf(30, 90, 365, null)[rangeIndex]
@@ -258,17 +275,22 @@ fun ProgressScreen(
             }
         } else {
             item {
-                OutlinedButton(
-                    onClick = { pickerOpen = true },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("progress-exercise-picker"),
-                ) { Text(selected?.second ?: "Choose exercise", maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { pickerOpen = true },
+                        modifier = Modifier.weight(1.5f).heightIn(min = 48.dp).testTag("progress-exercise-picker"),
+                    ) { Text(selected?.second ?: "Choose exercise", maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    OutlinedButton(
+                        onClick = { pickingGym = true },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("progress-gym-picker"),
+                    ) { Text(loaded.gyms.gymName(gymId), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                }
             }
             item {
                 BuhatCard {
                     if (side != null) {
                         BuhatSegmentedControl(listOf("Left", "Right"), side.ordinal, {
-                            sideExerciseId = exerciseId
-                            sideChoice = SetSide.entries[it]
+                            onSelectLift(current.copy(side = SetSide.entries[it]))
                         }, selectedColor = MaterialTheme.colorScheme.secondary,
                             selectedContentColor = MaterialTheme.colorScheme.onSecondary)
                         Spacer(Modifier.height(12.dp))
@@ -314,6 +336,12 @@ fun ProgressScreen(
             selectedGyms = null
         }
     }
+    if (pickingGym && loaded != null) {
+        GymPickerDialog(repository, loaded.gyms, onDismiss = { pickingGym = false }) { id ->
+            onSelectLift(current.copy(gymId = id, side = null, followLatestGym = false))
+            pickingGym = false
+        }
+    }
     if (pickerOpen) {
         AlertDialog(
             onDismissRequest = { pickerOpen = false },
@@ -326,7 +354,12 @@ fun ProgressScreen(
                     LazyColumn(Modifier.heightIn(max = 360.dp)) {
                         if (matches.isEmpty()) item { Text("No matching exercises", Modifier.padding(16.dp)) }
                         items(matches, key = { it.first }) { (id, name) ->
-                            TextButton(onClick = { onSelectExercise(id); pickerOpen = false; query = "" },
+                            TextButton(onClick = {
+                                onSelectLift(if (id == exerciseId) current else
+                                    current.copy(exerciseId = id, side = null, snapshotName = null))
+                                pickerOpen = false
+                                query = ""
+                            },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("progress-pick-$id")) {
                                 Text(name)
                             }

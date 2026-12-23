@@ -73,6 +73,214 @@ class ProgressScreenTest {
         awaitTag("progress-exercise-picker")
     }
 
+    @Test fun changingSideDoesNotPinTheAutomaticGymForAnotherExercise() {
+        val repo = container.repository
+        val incline = seededId("exercise", "Incline Dumbbell Press")
+        runBlocking {
+            repo.saveExercisePreferences(benchId, null, null, null, true)
+            val template = seededId("template", "Push Day A")
+            val north = repo.startSession(template, repo.createGym("North"))
+            repo.logSet(repo.sessionExercises(north).first()[1].id, SetType.WORKING, 20.0, 6, 2)
+            repo.finishSession(north)
+            val south = repo.startSession(template, repo.createGym("South"))
+            repo.logSet(repo.sessionExercises(south).first().first().id, SetType.WORKING, 40.0, 6, 2, side = SetSide.LEFT)
+            repo.finishSession(south)
+        }
+        compose.onNodeWithTag("tab-Progress").performClick()
+        awaitTag("segmented-Right")
+        compose.onNodeWithTag("segmented-Right").performClick()
+        compose.onNodeWithTag("progress-exercise-picker").performClick()
+        compose.onNodeWithTag("progress-exercise-search").performTextReplacement("Incline")
+        compose.onNodeWithTag("progress-pick-$incline").performClick()
+        awaitTag("progress-exercise-picker")
+        compose.onNodeWithTag("progress-gym-picker").assertTextContains("North")
+        progressItem("progress-best-value").assertTextEquals("24 kg")
+    }
+
+    @Test fun restoreDropsAMissingGymFromProgress() {
+        val repo = container.repository
+        val backup = runBlocking {
+            val id = container.recordBenchWorkout()
+            val saved = repo.exportBackup()
+            repo.assignGym(setOf(id), repo.createGym("North"))
+            saved
+        }
+        awaitValue("home-trend-latest", "106.7 kg")
+        openProgress()
+        compose.onNodeWithTag("progress-gym-picker").assertTextContains("North")
+        compose.onNodeWithTag("tab-Home").performClick()
+        runBlocking { repo.importBackup(backup) }
+        compose.onNodeWithTag("tab-Progress").performClick()
+        awaitTag("progress-gym-picker")
+        compose.onNodeWithTag("progress-gym-picker").assertTextContains("Unassigned")
+        progressItem("progress-best-value").assertTextEquals("106.7 kg")
+    }
+
+    @Test fun deletedCustomLiftStillOpensItsActiveSnapshot() {
+        val repo = container.repository
+        runBlocking {
+            val id = repo.startSession(seededId("template", "Push Day A"), null)
+            val lift = repo.saveExercise(null, "Custom row", "Back", "Cable")
+            repo.addSessionExercise(id, lift, 3, 6, 10, null)
+            repo.deleteExercise(lift)
+        }
+        compose.onNodeWithTag("tab-Active").performClick()
+        awaitTag("exercise-chip-Custom row")
+        compose.onNodeWithTag("exercise-chip-Custom row").performScrollTo().performClick()
+        compose.onNodeWithTag("tab-Progress").performClick()
+        awaitTag("progress-exercise-picker")
+        compose.onNodeWithTag("progress-exercise-picker").assertTextContains("Custom row")
+        progressItem("progress-sessions-value").assertTextEquals("0")
+    }
+
+    @Test fun activeArchivedLiftWithoutHistoryKeepsItsExplicitUnassignedSelection() {
+        val repo = container.repository
+        runBlocking {
+            repo.assignGym(setOf(container.recordBenchWorkout()), repo.createGym("North"))
+            val lift = repo.saveExercise(null, "Single arm row", "Back", "Cable")
+            val template = repo.saveTemplate(null, "Row day", listOf(TemplateExerciseDraft(lift, workingSets = 3, repMin = 6, repMax = 10)))
+            repo.startSession(template, null)
+            repo.archiveExercise(lift)
+        }
+        compose.onNodeWithTag("tab-Active").performClick()
+        awaitTag("exercise-chip-Single arm row")
+        compose.onNodeWithTag("tab-Progress").performClick()
+        awaitTag("progress-exercise-picker")
+        compose.onNodeWithTag("progress-exercise-picker").assertTextContains("Single arm row")
+        compose.onNodeWithTag("progress-gym-picker").assertTextContains("Unassigned")
+        progressItem("progress-sessions-value").assertTextEquals("0")
+    }
+
+    @Test fun directProgressFollowsReorderInPlaceReplacementAndRemoval() {
+        val repo = container.repository
+        val id = runBlocking { repo.startSession(seededId("template", "Push Day A"), repo.createGym("North")) }
+        val rows = runBlocking { repo.sessionExercises(id).first() }
+        val incline = rows[1]
+        fun visitProgress(name: String) {
+            compose.onNodeWithTag("tab-Progress").performClick()
+            awaitTag("progress-exercise-picker")
+            compose.onNodeWithTag("progress-exercise-picker").assertTextContains(name)
+            compose.onNodeWithTag("progress-gym-picker").assertTextContains("North")
+        }
+
+        compose.onNodeWithTag("tab-Active").performClick()
+        awaitTag("exercise-chip-Incline Dumbbell Press")
+        compose.onNodeWithTag("exercise-chip-Incline Dumbbell Press").performScrollTo().performClick()
+        runBlocking { repo.reorderSessionExercises(id, listOf(rows[2].id, rows[0].id, incline.id)) }
+        compose.activityRule.scenario.recreate()
+        awaitTag("exercise-chip-Incline Dumbbell Press")
+        visitProgress("Incline Dumbbell Press")
+        compose.onNodeWithTag("tab-Active").performClick()
+        awaitTag("exercise-chip-Incline Dumbbell Press")
+        runBlocking { assertEquals(incline.id, repo.replaceSessionExercise(incline.id, seededId("exercise", "Lat Pulldown"))) }
+        awaitTag("exercise-chip-Lat Pulldown")
+        visitProgress("Lat Pulldown")
+        compose.onNodeWithTag("tab-Active").performClick()
+        awaitTag("exercise-chip-Lat Pulldown")
+        runBlocking { repo.removeSessionExercise(incline.id) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("exercise-chip-Lat Pulldown").fetchSemanticsNodes().isEmpty() }
+        visitProgress("Cable Fly")
+
+        // A manual picker choice survives an empty Active tab after discard or finish.
+        compose.onNodeWithTag("progress-exercise-picker").performClick()
+        compose.onNodeWithTag("progress-exercise-search").performTextReplacement("Bench Press")
+        compose.onNodeWithTag("progress-pick-$benchId").performClick()
+        awaitTag("progress-exercise-picker")
+        compose.onNodeWithTag("progress-exercise-picker").assertTextContains("Bench Press")
+        compose.onNodeWithTag("tab-Active").performClick()
+        awaitTag("exercise-chip-Cable Fly")
+        runBlocking { repo.discardSession(id) }
+        awaitTag("active-empty")
+        visitProgress("Bench Press")
+        val pull = runBlocking { repo.startSession(seededId("template", "Pull Day A"), null) }
+        compose.onNodeWithTag("tab-Active").performClick()
+        awaitTag("exercise-chip-Barbell Row")
+        runBlocking {
+            repo.logSet(repo.sessionExercises(pull).first().first().id, SetType.WORKING, 30.0, 6, 2)
+            repo.finishSession(pull)
+        }
+        awaitTag("active-empty")
+        visitProgress("Bench Press")
+    }
+
+    @Test fun gymPickerKeepsUnassignedSeparateAndWholeHistoryShowsBothRecords() {
+        val repo = container.repository
+        val north = recordSingleSet(100.0, 6, 2)
+        val south = recordSingleSet(60.0, 6, 1)
+        val northGym = runBlocking {
+            val gym = repo.createGym("North")
+            repo.assignGym(setOf(north), gym)
+            repo.assignGym(setOf(south), repo.createGym("South"))
+            gym
+        }
+        compose.onNodeWithTag("tab-Progress").performClick()
+        awaitTag("progress-exercise-picker")
+        // 60 × 1.2 = 72. North's 120 kg cannot enter any South stat or trend.
+        progressItem("progress-best-value").assertTextEquals("72 kg")
+        progressItem("progress-heaviest-value").assertTextEquals("60 kg × 6")
+        progressItem("progress-sessions-value").assertTextEquals("1")
+        progressItem("history-$south").assertExists()
+        compose.onNodeWithTag("history-pr-$south", useUnmergedTree = true).assertExists()
+        progressItem("progress-trend-change").assertTextEquals("0 kg (0%)")
+        progressItem("progress-gym-picker").assertTextContains("South").performClick()
+        compose.onNodeWithTag("gym-choice-$northGym").performClick()
+        awaitValue("progress-trend-latest", "120 kg")
+        progressItem("history-$north").assertExists()
+        progressItem("progress-gym-picker").performClick()
+        compose.onNodeWithTag("gym-choice-unassigned").performClick()
+        awaitTag("progress-trend-empty")
+        compose.activityRule.scenario.recreate()
+        awaitTag("progress-trend-empty")
+        progressItem("progress-gym-picker").assertTextContains("Unassigned")
+        progressItem("progress-sessions-value").assertTextEquals("0")
+        progressItem("segmented-History").performClick()
+        awaitTag("workout-history-$south")
+        for (id in listOf(north, south)) {
+            progressItem("workout-history-$id").assertExists()
+            compose.onNodeWithTag("workout-history-pr-$id", useUnmergedTree = true).assertExists()
+        }
+        progressItem("workout-history-$south").performClick()
+        progressItem("view-summary-$south").performClick()
+        awaitValue("summary-gym", "South")
+        compose.onNodeWithTag("back").performClick()
+        awaitTag("segmented-History")
+        compose.onNodeWithTag("segmented-History").assertIsSelected()
+        compose.onNodeWithTag("segmented-Exercise").performClick()
+        awaitTag("progress-trend-empty")
+        compose.onNodeWithTag("tab-Home").performClick()
+        awaitValue("home-trend-latest", "72 kg")
+        homeValue("home-trend-change", "0 kg (0%)")
+        homeValue("home-workouts-value", "2")
+        homeValue("home-prs-value", "2")
+        openProgress()
+        compose.onNodeWithTag("progress-gym-picker").assertTextContains("South")
+        progressItem("progress-sessions-value").assertTextEquals("1")
+    }
+
+    @Test fun homeSkippedLiftUsesLatestWorkoutGymEvenWithRightHistoryElsewhere() {
+        val repo = container.repository
+        runBlocking {
+            repo.saveExercisePreferences(benchId, null, null, null, true)
+            val template = seededId("template", "Push Day A")
+            val north = repo.startSession(template, repo.createGym("North"))
+            repo.logSet(repo.sessionExercises(north).first().first().id, SetType.WORKING, 40.0, 6, 2, side = SetSide.RIGHT)
+            repo.finishSession(north)
+            val south = repo.startSession(template, repo.createGym("South"))
+            repo.logSet(repo.sessionExercises(south).first()[1].id, SetType.WORKING, 20.0, 6, 2)
+            repo.finishSession(south)
+        }
+        awaitValue("home-trend-latest", "24 kg")
+        compose.onNodeWithTag("home-exercise-$benchId").performScrollTo().performClick()
+        awaitTag("segmented-Left")
+        compose.onNodeWithTag("segmented-Left").assertIsSelected()
+        compose.onNodeWithTag("home-trend-empty").assertExists()
+        compose.onNodeWithTag("segmented-Right").performScrollTo().performClick()
+        openProgress()
+        compose.onNodeWithTag("progress-gym-picker").assertTextContains("South")
+        compose.onNodeWithTag("segmented-Right").assertIsSelected()
+        progressItem("progress-sessions-value").assertTextEquals("0")
+    }
+
     @Test fun confirmedGymChangesApplyOnlyToSelectedImportsAndAppearInSummary() {
         val repo = container.repository
         val text = InstrumentationRegistry.getInstrumentation().context.assets

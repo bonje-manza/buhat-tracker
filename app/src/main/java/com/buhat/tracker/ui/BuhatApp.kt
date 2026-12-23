@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,7 @@ import com.buhat.tracker.ui.screens.ExerciseLibraryScreen
 import com.buhat.tracker.ui.screens.HomeScreen
 import com.buhat.tracker.ui.screens.ProfileEditorScreen
 import com.buhat.tracker.ui.screens.ProgressScreen
+import com.buhat.tracker.ui.screens.ProgressSelection
 import com.buhat.tracker.ui.screens.SettingsScreen
 import com.buhat.tracker.ui.screens.StrongImportScreen
 import com.buhat.tracker.ui.screens.TemplateEditorScreen
@@ -167,12 +169,20 @@ private fun TabsScreen(
     onOpenSummary: (String, Boolean) -> Unit,
 ) {
     var selected by rememberSaveable { mutableStateOf(BuhatTab.Home) }
-    var progressExerciseId by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeState = rememberSaveableStateHolder()
+    var openingProgress by rememberSaveable(selected) { mutableStateOf(false) }
+    var progressLift by rememberSaveable { mutableStateOf<ProgressSelection?>(null) }
     var progressRange by rememberSaveable { mutableStateOf(1) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = { BuhatBottomBar(selected = selected, onSelect = { selected = it }) },
+        bottomBar = {
+            BuhatBottomBar(selected) { tab ->
+                // Keep Active composed until Room resolves the current occurrence and side.
+                openingProgress = selected == BuhatTab.Active && tab == BuhatTab.Progress
+                if (!openingProgress) selected = tab
+            }
+        },
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -186,8 +196,8 @@ private fun TabsScreen(
                     backupController = backupController,
                     onOpenProfile = onOpenProfile,
                     onOpenSettings = onOpenSettings,
-                    onOpenProgress = { id ->
-                        progressExerciseId = id
+                    onOpenProgress = { lift ->
+                        progressLift = lift
                         selected = BuhatTab.Progress
                     },
                 )
@@ -199,19 +209,25 @@ private fun TabsScreen(
                     onOpenLibrary = onOpenLibrary,
                     onOpenActive = { selected = BuhatTab.Active },
                 )
-                BuhatTab.Active -> ActiveWorkoutScreen(
-                    repository = repository,
-                    restTimer = restTimer,
-                    onStartWorkout = { selected = BuhatTab.Workouts },
-                    onOpenSummary = { id, cleanupFailed ->
-                        selected = BuhatTab.Workouts
-                        onOpenSummary(id, cleanupFailed)
-                    },
-                )
+                BuhatTab.Active -> activeState.SaveableStateProvider("active") {
+                    ActiveWorkoutScreen(
+                        repository = repository,
+                        restTimer = restTimer,
+                        onStartWorkout = { selected = BuhatTab.Workouts },
+                        onOpenSummary = { id, cleanupFailed ->
+                            selected = BuhatTab.Workouts
+                            onOpenSummary(id, cleanupFailed)
+                        },
+                        onProgressRequested = if (!openingProgress) null else { lift ->
+                            if (lift != null) progressLift = lift
+                            selected = BuhatTab.Progress
+                        },
+                    )
+                }
                 BuhatTab.Progress -> ProgressScreen(
                     repository = repository,
-                    selectedExerciseId = progressExerciseId,
-                    onSelectExercise = { progressExerciseId = it },
+                    selectedLift = progressLift,
+                    onSelectLift = { progressLift = it },
                     rangeIndex = progressRange,
                     onSelectRange = { progressRange = it },
                     onOpenSummary = { onOpenSummary(it, false) },

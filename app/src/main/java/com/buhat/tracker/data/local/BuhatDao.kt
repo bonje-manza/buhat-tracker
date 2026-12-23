@@ -309,14 +309,14 @@ interface BuhatDao {
 
     @Query(
         """
-        SELECT se.exerciseId AS exerciseId, ls.side AS side,
+        SELECT s.gymId, se.exerciseId AS exerciseId, ls.side AS side,
                MAX(ls.weightKg * (1.0 + ls.reps / 30.0)) AS bestE1rm
         FROM LoggedSet ls
         JOIN SessionExercise se ON se.id = ls.sessionExerciseId
         JOIN WorkoutSession s ON s.id = se.sessionId
         WHERE s.status = 'FINISHED' AND s.finishedAt < :cutoffMillis
           AND ls.setType != 'WARMUP' AND ls.weightKg > 0 AND ls.reps > 0
-        GROUP BY se.exerciseId, ls.side
+        GROUP BY s.gymId, se.exerciseId, ls.side
         """,
     )
     fun observeBestE1rmBefore(cutoffMillis: Long): Flow<List<ExerciseBestE1rm>>
@@ -339,7 +339,7 @@ interface BuhatDao {
     fun observeFinishedWorkout(id: String): Flow<FinishedWorkout?>
 
     @Transaction
-    @Query("SELECT * FROM WorkoutSession WHERE status = 'FINISHED' ORDER BY finishedAt DESC, id ASC LIMIT 1")
+    @Query("SELECT * FROM WorkoutSession WHERE status = 'FINISHED' ORDER BY finishedAt DESC, id DESC LIMIT 1")
     fun observeLatestFinishedWorkout(): Flow<FinishedWorkout?>
 
     @Transaction
@@ -451,6 +451,7 @@ data class HistorySetRow(
 )
 
 data class ExerciseBestE1rm(
+    val gymId: String?,
     val exerciseId: String,
     val side: SetSide?,
     val bestE1rm: Double,

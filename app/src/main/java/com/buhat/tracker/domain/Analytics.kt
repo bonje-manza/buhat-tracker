@@ -25,40 +25,37 @@ fun e1rm(weightKg: Double, reps: Int): Double? {
     return weightKg * (1.0 + reps / 30.0)
 }
 
-fun sideKey(exerciseId: String, side: SetSide?): String =
-    if (side == null) exerciseId else "$exerciseId|${side.name}"
+data class LiftKey(val gymId: String?, val exerciseId: String, val side: SetSide?)
 
-fun prSetIds(history: List<HistorySession>, bestBefore: Map<String, Double> = emptyMap()): Set<String> =
+fun prSetIds(history: List<HistorySession>, bestBefore: Map<LiftKey, Double> = emptyMap()): Set<String> =
     collectPrSetIds(history, bestBefore, sideFilter = null, filterSide = false)
 
 fun prSetIds(
     history: List<HistorySession>,
     side: SetSide?,
-    bestBefore: Map<String, Double> = emptyMap(),
+    bestBefore: Map<LiftKey, Double> = emptyMap(),
 ): Set<String> = collectPrSetIds(history, bestBefore, sideFilter = side, filterSide = true)
 
 private fun collectPrSetIds(
     history: List<HistorySession>,
-    bestBefore: Map<String, Double>,
+    bestBefore: Map<LiftKey, Double>,
     sideFilter: SetSide?,
     filterSide: Boolean,
 ): Set<String> {
-    val bestByExercise = HashMap<String, Double>(bestBefore)
+    val bestByLift = bestBefore.toMutableMap()
     val prs = HashSet<String>()
-    history.sortedBy { it.finishedAt }.forEach { session ->
-        session.exercises.forEach { exercise ->
-            exercise.sets
+    for (session in history.sortedWith(compareBy({ it.finishedAt }, { it.id }))) {
+        // Whole History keeps repeated occurrences separate. Records follow set time across them.
+        for ((exerciseId, occurrences) in session.exercises.groupBy { it.exerciseId }) {
+            occurrences.flatMap { it.sets }
                 .filter { it.setType.countsForProgression && (!filterSide || it.side == sideFilter) }
-                .sortedBy { it.completedAt }
+                .sortedWith(compareBy({ it.completedAt }, { it.id }))
                 .forEach { set ->
                     val estimated = e1rm(set.weightKg, set.reps) ?: return@forEach
-                    val key = sideKey(exercise.exerciseId, set.side)
-                    val best = bestByExercise[key]
-                    if (best != null && estimated <= best) {
-                        bestByExercise[key] = maxOf(best, estimated)
-                        return@forEach
-                    }
-                    bestByExercise[key] = estimated
+                    val key = LiftKey(session.gymId, exerciseId, set.side)
+                    val best = bestByLift[key]
+                    if (best != null && estimated <= best) return@forEach
+                    bestByLift[key] = estimated
                     prs.add(set.id)
                 }
         }
@@ -100,7 +97,7 @@ private fun sessionStat(session: HistorySession, allPrs: Set<String>): SessionSt
 fun fourWeekStats(
     history: List<HistorySession>,
     nowMillis: Long,
-    bestBefore: Map<String, Double> = emptyMap(),
+    bestBefore: Map<LiftKey, Double> = emptyMap(),
 ): FourWeekStats {
     val prs = prSetIds(history, bestBefore)
     val stats = history.map { sessionStat(it, prs) }

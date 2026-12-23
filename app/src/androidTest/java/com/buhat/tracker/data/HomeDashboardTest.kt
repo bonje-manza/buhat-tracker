@@ -12,6 +12,7 @@ import com.buhat.tracker.data.local.SessionExercise
 import com.buhat.tracker.data.local.WorkoutSession
 import com.buhat.tracker.data.local.WorkoutStatus
 import com.buhat.tracker.domain.DAY_MS
+import com.buhat.tracker.domain.LiftKey
 import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.e1rm
@@ -122,6 +123,43 @@ class HomeDashboardTest {
     private fun statements() = synchronized(queries) { queries.map { it.replace(WHITESPACE, " ") } }
 
     @Test
+    fun olderRecordsOnlySuppressPrsAtTheirOwnGymWhileTotalsIncludeBoth() = runTest {
+        val now = 400L * DAY_MS
+        val north = repo.createGym("North")
+        val south = repo.createGym("South")
+        insertSession("record", now - 100 * DAY_MS, EXERCISE_BENCH, 100.0, 6)
+        insertSession("north", now - 2 * DAY_MS, EXERCISE_BENCH, 90.0, 6)
+        insertSession("south", now - DAY_MS, EXERCISE_BENCH, 60.0, 6)
+        repo.assignGym(setOf("record", "north"), north)
+        repo.assignGym(setOf("south"), south)
+
+        val dashboard = repo.homeDashboard(now).first()
+        assertEquals(setOf("set-south"), prSetIds(dashboard.window, dashboard.bestBefore))
+        val stats = fourWeekStats(dashboard.window, now, dashboard.bestBefore)
+        assertEquals(1.0, stats.newPrs.current, 0.0)
+        assertEquals(2.0, stats.workouts.current, 0.0)
+        assertEquals(900.0, stats.volumeKg.current, 0.0) // (90 + 60) × 6
+
+        insertSession("old-south", now - 101 * DAY_MS, EXERCISE_BENCH, 70.0, 6)
+        repo.assignGym(setOf("old-south"), south)
+        val both = repo.homeDashboard(now).first()
+        assertEquals(listOf(84.0, 120.0), both.bestBefore.values.sorted())
+        assertTrue(prSetIds(both.window, both.bestBefore).isEmpty())
+    }
+
+    @Test
+    fun latestWorkoutAndExerciseAgreeOnTheGymForTiedFinishTimes() = runTest {
+        val now = 400L * DAY_MS
+        val south = repo.createGym("South")
+        insertSession("a", now, EXERCISE_BENCH, 90.0)
+        insertSession("b", now, EXERCISE_BENCH, 60.0)
+        repo.assignGym(setOf("b"), south)
+
+        assertEquals(south, repo.historyForExercise(EXERCISE_BENCH).first().last().gymId)
+        assertEquals(south, repo.homeDashboard(now).first().latest?.gymId)
+    }
+
+    @Test
     fun sqlSeedsAndWindowPrsStayIndependentForBothSidesAndUnsidedSets() = runTest {
         val now = 400L * DAY_MS
         db.withTransaction {
@@ -134,7 +172,11 @@ class HomeDashboardTest {
         }
         val dashboard = repo.homeDashboard(now).first()
         // Six reps multiplies each weight by 1.2. Only Right improves on its older best.
-        assertEquals(mapOf(EXERCISE_BENCH to 144.0, "$EXERCISE_BENCH|LEFT" to 96.0, "$EXERCISE_BENCH|RIGHT" to 48.0), dashboard.bestBefore)
+        assertEquals(mapOf(
+            LiftKey(null, EXERCISE_BENCH, null) to 144.0,
+            LiftKey(null, EXERCISE_BENCH, SetSide.LEFT) to 96.0,
+            LiftKey(null, EXERCISE_BENCH, SetSide.RIGHT) to 48.0,
+        ), dashboard.bestBefore)
         assertEquals(setOf("set-recent-right"), prSetIds(dashboard.window, dashboard.bestBefore))
         val stats = fourWeekStats(dashboard.window, now, dashboard.bestBefore)
         assertEquals(3.0, stats.workingSets.current, 0.0)
@@ -159,7 +201,7 @@ class HomeDashboardTest {
         // 202 workouts, but only the two recent sessions were loaded as rows.
         assertEquals(202, dashboard.profileStats.totalWorkouts)
         assertEquals(now - 200 * DAY_MS, dashboard.profileStats.firstFinishedAt)
-        assertEquals(e1rm(80.0, 8)!!, dashboard.bestBefore.getValue(EXERCISE_BENCH), 0.0)
+        assertEquals(101.33333333333333, dashboard.bestBefore.getValue(LiftKey(null, EXERCISE_BENCH, null)), 0.0)
     }
 
     @Test
@@ -195,11 +237,11 @@ class HomeDashboardTest {
 
         val best = repo.homeDashboard(now).first().bestBefore
 
-        assertEquals(e1rm(80.0, 10)!!, best.getValue(EXERCISE_BENCH), 0.0)
-        assertEquals(e1rm(100.0, 5)!!, best.getValue(EXERCISE_SQUAT), 0.0)
+        assertEquals(e1rm(80.0, 10)!!, best.getValue(LiftKey(null, EXERCISE_BENCH, null)), 0.0)
+        assertEquals(e1rm(100.0, 5)!!, best.getValue(LiftKey(null, EXERCISE_SQUAT, null)), 0.0)
         // Warmups and bodyweight rows never seed a best, so the tie stays at the 60×12 value.
-        assertEquals(e1rm(60.0, 12)!!, best.getValue(EXERCISE_ROW), 0.0)
-        assertTrue(EXERCISE_PRESS !in best)
+        assertEquals(e1rm(60.0, 12)!!, best.getValue(LiftKey(null, EXERCISE_ROW, null)), 0.0)
+        assertTrue(LiftKey(null, EXERCISE_PRESS, null) !in best)
     }
 
     @Test
@@ -212,7 +254,7 @@ class HomeDashboardTest {
 
         val withRecord = repo.homeDashboard(now).first()
         assertEquals(listOf("recent-tie"), withRecord.window.map { it.id })
-        assertEquals(setOf(EXERCISE_BENCH), withRecord.bestBefore.keys)
+        assertEquals(setOf(LiftKey(null, EXERCISE_BENCH, null)), withRecord.bestBefore.keys)
         assertEquals(emptySet<String>(), prSetIds(withRecord.window, withRecord.bestBefore))
         assertEquals(0.0, fourWeekStats(withRecord.window, now, withRecord.bestBefore).newPrs.current, 0.0)
 
