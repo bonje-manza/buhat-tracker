@@ -2,9 +2,9 @@
 
 ## 1. Status, goal, and success criteria
 
-**Current status (2026-12-21):** Phases 0–28 are complete through release 1.3.0. Phases 29–30 are implemented and pass the full isolated suite (176 unit tests, 339 device tests, 0 failed, 0 skipped). Phases 31–35 are planned and unstarted. Their goal is to use the right machine history at each gym, show progress during a workout, and review training across gyms for a calendar month.
+**Current status (2026-12-23):** Phases 0–28 are complete through release 1.3.0. Phases 29–31 are implemented and pass the full isolated suite (178 unit tests, 351 device tests, 0 failed, 0 skipped). Phases 32–35 remain planned: warm-ups, progress and plateau feedback, monthly review and integrated validation.
 
-**Start here in a fresh session:** Read the Phases 29–35 decisions in section 3, section 4.10, and the Phase 29–30 results. Phase 31 is next and must ship with Phase 30 for user-facing gym charts. Section 4.10 uses the 1.3.0 baseline at `5d08639`. Section 4.9 describes the earlier baseline at `d0455be`. See Phase 28 for release evidence and the exported APK.
+**Start here in a fresh session:** Phase 32 is next. Read the Phases 29–35 decisions in section 3, the warm-up rules in section 4.10.3 and the Phase 29–31 results. Ship Phases 30–31 together so gym selection and charts agree. Section 4.10 uses the 1.3.0 baseline at `5d08639`. Section 4.9 describes the earlier baseline at `d0455be`. See Phase 28 for release evidence and the exported APK.
 
 **Planning verification:** The builder review raised three cases: repeated warm-ups, template fallback and unmatched sides. Sections 4.10.3–4.10.4 and Phases 32–33 cover them. No app tests or builds were run for this planning update.
 
@@ -1828,18 +1828,22 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [ ] Add a direct tab-switch case in `TabNavigationTest.kt` and `ui/ProgressScreenTest.kt`. Select a non-first exercise, choose Right, visit Progress from Active and return. Cover no history, replacement in place, removal, recreation, finish, no active session, and manual picker changes.
-- [ ] Wire `BuhatApp`, `ActiveWorkoutScreen`, `HomeScreen` and `ProgressScreen` per 4.10.2. Scope selection to the active session. Ensure stale asynchronous results for another gym cannot appear while loading. Keep the selected date range.
-- [ ] Extend `domain/AnalyticsTest.kt`, `data/HomeDashboardTest.kt` and `data/PrRecomputeTest.kt` with a prior best outside Home's window at A and a lighter first set at B. Update the PR key, SQL grouping, map types, chart inputs, history badges and gym picker. Keep the existing bounded Home queries.
-- [ ] Verify deletion, reassignment and backup restore recompute PRs in both affected gyms. Check History → Summary → Back and Home → Progress still work.
+- [x] Add a direct tab-switch case in `TabNavigationTest.kt` and `ui/ProgressScreenTest.kt`. Select a non-first exercise, choose Right, visit Progress from Active and return. Cover no history, replacement in place, removal, recreation, finish, no active session, and manual picker changes.
+- [x] Wire `BuhatApp`, `ActiveWorkoutScreen`, `HomeScreen` and `ProgressScreen` per 4.10.2. Scope selection to the active session. Ensure stale asynchronous results for another gym cannot appear while loading. Keep the selected date range.
+- [x] Extend `domain/AnalyticsTest.kt`, `data/HomeDashboardTest.kt` and `data/PrRecomputeTest.kt` with a prior best outside Home's window at A and a lighter first set at B. Update the PR key, SQL grouping, map types, chart inputs, history badges and gym picker. Keep the existing bounded Home queries.
+- [x] Verify deletion, reassignment and backup restore recompute PRs in both affected gyms. Check History → Summary → Back and Home → Progress still work.
 
 **Acceptance:** A heavier A record cannot suppress B's first PR. Selecting B shows only B's lift stats. Home totals and whole history still include both. A direct tab switch selects the active lift even when its chart is empty, and subsequent manual selection sticks.
+
+**Result (automated):** `206e407` passed the full isolated runner on 2026-12-23: 178 unit tests and 351 device tests, 0 failed, 0 skipped, INTERNET permission absent, `RESULT: PASS`. All 14 new tests failed before their fixes. At South, 60 kg × 6 earned a first PR of 72 kg despite North's 120 kg record. Home counted both workouts and both PRs. Active → Progress kept the selected exercise, Right side, gym and date range even with an empty chart. No physical-phone check was run.
+
+**Earlier runs:** The baseline passed 176 unit tests and failed 1 of 339 device tests. The failing test name was unavailable. Two later full runs had 2 and 3 device timeouts respectively. All five passed unchanged in focused reruns.
 
 ### Phase 32 - Preload and calculate warm-ups
 
 **Outcome:** A reusable warm-up list is ready on entry, and the calculator can change the remaining sets without changing the workout record.
 
-**Prerequisites:** Phase 30 and the Phase 29 pending table. Coordinate Active screen changes with Phase 31.
+**Prerequisites:** Phase 30 and the Phase 29 pending table. Preserve Phase 31's active exercise and side selection.
 
 **Work**
 
@@ -1952,7 +1956,7 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 ### Dependencies and parallel work
 
-- **Phases 29–35:** Start with 29 → 30 → 31. Then run 32 and 33 sequentially because both edit Active and its tests. After 31, the Month calculations and unit tests can proceed independently of Active. Coordinate changes to `ProgressScreen.kt`, `BuhatRepository.kt` and shared test fixtures. Phase 35 requires all six preceding phases.
+- **Phases 29–35:** Run 32 and 33 sequentially because both edit Active and its tests. With Phase 31 complete, Phase 34's Month calculations and unit tests can proceed independently of Active. Coordinate changes to `ProgressScreen.kt`, `BuhatRepository.kt` and shared test fixtures. Phase 35 requires all six preceding phases.
 
 **Release 1.3.0 dependencies**
 
@@ -1963,10 +1967,10 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 ### New-work uncertainty map (Phases 29–35)
 
-- **Settled facts:** Release 1.3.0 uses Room 4 and backup 3. Phases 29–30 implement Room 5, backup 4, saved gyms, explicit assignment and gym-scoped references, prefill and targets. A single muscle group per exercise and separate Home/Progress history paths remain. The exercise's working target and last-session reference share a source. File references in section 4.10 come from local inspection.
+- **Settled facts:** Release 1.3.0 uses Room 4 and backup 3. Phases 29–30 implement Room 5, backup 4, saved gyms, explicit assignment and gym-scoped references, prefill and targets. Phase 31 groups records by gym, exercise and side. Progress keeps an explicit gym choice, including Unassigned, across exercise changes. Without a choice, it uses each exercise's latest logged gym. A single muscle group per exercise and separate Home/Progress history paths remain. The exercise's working target and last-session reference share a source. File references in section 4.10 come from local inspection.
 - **Settled decisions:** The Phases 29–35 table in section 3 records Q1–Q14. Arrows and plateaus supplement the existing double-progression rule. Both monthly review and muscle distribution are included.
 - **Questions:** No product decisions remain open. Section 3 distinguishes implementation assumptions from confirmed decisions.
-- **Still unchecked:** Physical-phone use with two gyms, a real-device 1.3.0 upgrade and restore, performance with a large imported history, and Phases 31–35. If monthly review stalls on a large import, measure before switching to bounded month queries seeded with per-gym prior bests. Keep the same fixture as the acceptance gate.
+- **Still unchecked:** Physical-phone use with two gyms, a real-device 1.3.0 upgrade and restore, performance with a large imported history, and Phases 32–35. If monthly review stalls on a large import, measure before switching to bounded month queries seeded with per-gym prior bests. Keep the same fixture as the acceptance gate.
 - **Excluded:** Implementation and release during planning. See section 2 for product exclusions.
 
 ### Release 1.3.0 uncertainty map (Phases 24–28)
@@ -2052,7 +2056,7 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 
 ### Next step
 
-**Phase 31:** Implement the Active → Progress selection and gym isolation of lift records. Keep Phases 30–31 together for user-facing delivery to avoid mixed charts. Phase 30's full isolated run on 2026-12-21 passed 176 unit tests and 339 device tests, 0 failed, 0 skipped, with INTERNET permission absent.
+**Phase 32:** Preload warm-ups from the selected gym's reference session and add the warm-up calculator. Run the isolated baseline below, then start with failing tests in `domain/WarmupsTest.kt` for the kg and lb examples in Phase 32. Start warm-up rest only after logging. Warm-ups never advance working positions or count toward training volume.
 
 Release 1.3.0 is complete and exported at `C:\Users\Admin\Downloads\buhat-1.3.0.apk` (SHA-256 `609D95572A9EC7CACDCDBBA9D3FA7F4F8054911B83984472DE63F8E3A57B538C`).
 
