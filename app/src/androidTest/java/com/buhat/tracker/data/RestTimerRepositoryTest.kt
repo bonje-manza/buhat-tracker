@@ -1,11 +1,14 @@
 package com.buhat.tracker.data
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.buhat.tracker.data.local.BuhatDatabase
 import com.buhat.tracker.domain.SetType
+import com.buhat.tracker.domain.WarmupStep
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +35,7 @@ class RestTimerRepositoryTest {
     private lateinit var repo: BuhatRepository
     private lateinit var storeScope: CoroutineScope
     private lateinit var file: File
+    private lateinit var preferences: DataStore<Preferences>
 
     @Before
     fun setUp() = runTest {
@@ -44,6 +48,7 @@ class RestTimerRepositoryTest {
             "buhat-rest-${UUID.randomUUID()}.preferences_pb",
         )
         val dataStore = PreferenceDataStoreFactory.create(scope = storeScope) { file }
+        preferences = dataStore
         settings = SettingsStore(dataStore)
         repo = BuhatRepository(db, settings, ProfileStore(dataStore))
         repo.seedIfNeeded()
@@ -59,6 +64,61 @@ class RestTimerRepositoryTest {
     }
 
     private suspend fun restEndsAt() = settings.settings.first().restEndsAt
+
+    private suspend fun pendingBench() = run {
+        val template = seededId("template", "Push Day A")
+        val previous = repo.startSession(template, null)
+        val bench = repo.sessionExercises(previous).first().first()
+        repo.logSet(bench.id, SetType.WARMUP, 20.0, 10, null)
+        repo.logSet(bench.id, SetType.WARMUP, 40.0, 5, 3)
+        repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
+        repo.finishSession(previous)
+        val active = repo.startSession(template, null)
+        val current = repo.sessionExercises(active).first().first()
+        repo.pendingWarmups(current.id).first().also { assertEquals(2, it.size) }
+    }
+
+    @Test
+    fun pendingWarmupStartsRestOnlyOnceOnLog() = runTest {
+        val queue = pendingBench()
+        val id = queue.first().sessionExerciseId
+        assertNull(restEndsAt())
+        assertTrue(repo.loggedSets(id).first().isEmpty())
+        repo.editPendingWarmup(queue.last(), WarmupStep(42.5, 6, 1))
+        assertNull(restEndsAt())
+        val edited = repo.pendingWarmups(id).first().last()
+        assertEquals(queue.last().id, edited.id)
+        val before = System.currentTimeMillis()
+        repo.logPendingWarmup(edited)
+        val end = restEndsAt()!!
+        assertTrue(end in (before + 45_000)..(System.currentTimeMillis() + 45_000))
+        repo.skipPendingWarmup(queue.first())
+        assertTrue(runCatching { repo.logPendingWarmup(edited) }.isFailure)
+        assertEquals(end, restEndsAt())
+        val logged = repo.loggedSets(id).first().single()
+        assertEquals(SetType.WARMUP, logged.setType)
+        assertEquals(42.5, logged.weightKg, 0.0)
+        assertEquals(6, logged.reps)
+        assertEquals(1, logged.rir)
+        assertNull(logged.workingIndex)
+        assertTrue(repo.pendingWarmups(id).first().isEmpty())
+    }
+
+    @Test
+    fun pendingWarmupTimerFailureReportsCommittedLog() = runTest {
+        val queue = pendingBench()
+        val disk = object : DataStore<Preferences> by preferences {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                throw java.io.IOException("disk full")
+        }
+        val failing = BuhatRepository(db, SettingsStore(disk), repo.profileStore)
+        val error = runCatching { failing.logPendingWarmup(queue.first()) }.exceptionOrNull()
+        assertTrue(error is SessionValidationException && error.message.orEmpty().contains("Set saved"))
+        val id = queue.first().sessionExerciseId
+        assertEquals(1, repo.loggedSets(id).first().size)
+        assertEquals(listOf(queue.last()), repo.pendingWarmups(id).first())
+        assertNull(restEndsAt())
+    }
 
     private suspend fun logFirstExercise(type: SetType) {
         val sessionId = repo.startSession(seededId("template", "Push Day A"), null)

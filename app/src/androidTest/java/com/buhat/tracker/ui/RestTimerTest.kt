@@ -206,6 +206,44 @@ class RestTimerTest {
     }
 
     @Test
+    fun leavingActiveDuringPendingLogSchedulesTheWarmupAlarm() {
+        pendingLogAfterLeavingActive(60)
+    }
+
+    @Test
+    fun leavingActiveDuringZeroRestPendingLogCancelsTheOldAlarm() {
+        pendingLogAfterLeavingActive(0)
+    }
+
+    private fun pendingLogAfterLeavingActive(seconds: Int) {
+        val alarms = ApplicationProvider.getApplicationContext<BuhatApplication>()
+            .getSystemService(android.app.AlarmManager::class.java)
+        runBlocking { container.settingsStore.save(Settings(restWarmupSeconds = seconds)) }
+        startPushDayA()
+        awaitTag("calculate-warmups")
+        compose.onNodeWithTag("calculate-warmups").performScrollTo().performClick()
+        compose.onNodeWithTag("warmup-working").performTextReplacement("100")
+        compose.onNodeWithTag("apply-warmups").performClick()
+        awaitTag("pending-log-1")
+        if (seconds == 0) {
+            logWorkingSet()
+            compose.waitUntil(5_000) { alarms.nextAlarmClock != null }
+        }
+        val block = blockDatabaseWrites()
+        try {
+            compose.onNodeWithTag("pending-log-1").performScrollTo().performClick()
+            compose.onNodeWithTag("tab-Workouts").performClick()
+            awaitGone("screen-Active")
+        } finally {
+            releaseDatabaseWrites(block)
+        }
+        compose.waitUntil(5_000) {
+            val end = runBlocking { container.settingsStore.settings.first().restEndsAt }
+            (end == null) == (seconds == 0) && alarms.nextAlarmClock?.triggerTime == end
+        }
+    }
+
+    @Test
     fun expiredRestCleanupCannotClearAnInFlightNewRest() {
         startPushDayA()
         logWorkingSet()

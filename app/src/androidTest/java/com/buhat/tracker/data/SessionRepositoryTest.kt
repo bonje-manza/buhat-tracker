@@ -15,9 +15,12 @@ import com.buhat.tracker.domain.PreviousSetSource
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.domain.TemplateExerciseDraft
+import com.buhat.tracker.domain.WarmupStep
 import com.buhat.tracker.domain.nextTarget
+import com.buhat.tracker.domain.prSetIds
 import com.buhat.tracker.domain.sourceSessionFor
 import com.buhat.tracker.domain.sourceSetForPosition
+import com.buhat.tracker.domain.workoutSummaryTotals
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -73,6 +76,156 @@ class SessionRepositoryTest {
 
     private suspend fun firstExerciseOf(sessionId: String) =
         repo.sessionExercises(sessionId).first().first()
+
+    private suspend fun previousBench(
+        gym: String? = null,
+        template: String = seededId("template", "Push Day A"),
+        weight: Double = 20.0,
+    ): String {
+        val session = repo.startSession(template, gym)
+        val bench = firstExerciseOf(session)
+        repo.logSet(bench.id, SetType.WARMUP, weight, 10, null)
+        repo.logSet(bench.id, SetType.WARMUP, 40.0, 5, 3)
+        repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
+        repo.finishSession(session)
+        return session
+    }
+
+    @Test
+    fun warmupsUseTheGymAndTemplateOnceEvenAfterPreferenceAndHistoryChanges() = runTest {
+        val push = premadeTemplateId("Push Day A")
+        val bench = seededId("exercise", "Bench Press")
+        val other = repo.saveTemplate(null, "Bench", listOf(TemplateExerciseDraft(bench, "Bench", 3, 6, 10)))
+        val a = repo.createGym("A")
+        val b = repo.createGym("B")
+        val original = previousBench(a)
+        previousBench(a, other, 30.0)
+        previousBench(b, push, 50.0)
+        repo.settingsStore.update { it.copy(previousSetSource = PreviousSetSource.SAME_TEMPLATE) }
+        val id = repo.startSession(push, a)
+        val row = firstExerciseOf(id)
+        val queue = repo.pendingWarmups(row.id).first()
+        assertEquals(listOf(20.0, 40.0), queue.map { it.weightKg })
+        assertEquals(listOf(10, 5), queue.map { it.reps })
+        assertEquals(listOf(null, 3), queue.map { it.rir })
+        assertTrue(repo.loggedSets(row.id).first().isEmpty())
+        repo.settingsStore.update { it.copy(previousSetSource = PreviousSetSource.ANY_WORKOUT) }
+        repo.assignGym(setOf(original), b)
+        repo.skipPendingWarmup(queue.first())
+        assertFalse(repo.session(id)!!.structureDirty)
+        repo.reorderSessionExercises(id, repo.sessionExercises(id).first().map { it.id }.reversed())
+        val reopened = BuhatRepository(db, repo.settingsStore, repo.profileStore)
+        assertEquals(listOf(queue.last()), reopened.pendingWarmups(row.id).first())
+        repo.discardSession(id)
+        assertTrue(repo.pendingWarmups(row.id).first().isEmpty())
+        val next = firstExerciseOf(repo.startSession(push, a))
+        assertEquals(30.0, repo.pendingWarmups(next.id).first().first().weightKg, 0.0)
+    }
+
+    @Test
+    fun warmupsFollowAddedAndReplacedOccurrencesWithoutReusingPendingIds() = runTest {
+        previousBench()
+        val bench = seededId("exercise", "Bench Press")
+        val cable = seededId("exercise", "Seated Cable Row")
+        val template = repo.saveTemplate(null, "Row", listOf(TemplateExerciseDraft(cable, "Row", 3, 6, 10)))
+        val id = repo.startSession(template, null)
+        val added = repo.addSessionExercise(id, bench, 3, 6, 10, null)
+        val old = repo.pendingWarmups(added).first()
+        assertEquals(2, old.size)
+        repo.removeSessionExercise(firstExerciseOf(id).id)
+        assertEquals(added, repo.replaceSessionExercise(added, cable))
+        assertTrue(repo.pendingWarmups(added).first().isEmpty())
+        assertEquals(added, repo.replaceSessionExercise(added, bench))
+        val fresh = repo.pendingWarmups(added).first()
+        assertEquals(2, fresh.size)
+        assertTrue(runCatching { repo.logPendingWarmup(old.first()) }.exceptionOrNull() is SessionValidationException)
+        repo.logSet(added, SetType.WORKING, 70.0, 6, 2)
+        val replacement = repo.replaceSessionExercise(added, cable)
+        assertTrue(repo.pendingWarmups(added).first().isEmpty())
+        assertTrue(repo.pendingWarmups(replacement).first().isEmpty())
+        assertEquals(1, repo.loggedSets(added).first().size)
+    }
+
+    @Test
+    fun warmupConsumptionIsAtomicAndCannotReplayOrChangeWorkingTotals() = runTest {
+        previousBench()
+        val row = firstExerciseOf(repo.startSession(premadeTemplateId("Push Day A"), null))
+        val queue = repo.pendingWarmups(row.id).first()
+        assertEquals(2, queue.size)
+        val second = queue.last()
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER ignore_set BEFORE INSERT ON LoggedSet BEGIN SELECT RAISE(IGNORE); END")
+        assertTrue(runCatching { repo.logPendingWarmup(second) }.exceptionOrNull() is SessionValidationException)
+        assertEquals(queue, repo.pendingWarmups(row.id).first())
+        assertNull(repo.settingsStore.settings.first().restEndsAt)
+        sql.execSQL("DROP TRIGGER ignore_set")
+        val logged = repo.logPendingWarmup(second)
+        assertEquals(listOf(queue.first()), repo.pendingWarmups(row.id).first())
+        assertTrue(runCatching { repo.logPendingWarmup(second) }.exceptionOrNull() is SessionValidationException)
+        assertEquals(logged, repo.loggedSets(row.id).first().single().id)
+        repo.deleteSet(logged)
+        assertEquals(listOf(queue.first()), repo.pendingWarmups(row.id).first())
+        val work = repo.logSet(row.id, SetType.WORKING, 90.0, 8, 2)
+        assertEquals(1, repo.loggedSets(row.id).first().single().workingIndex)
+        repo.finishSession(row.sessionId)
+        assertTrue(repo.pendingWarmups(row.id).first().isEmpty())
+        val finished = repo.finishedWorkout(row.sessionId).first()!!
+        assertEquals(720.0, workoutSummaryTotals(finished.exercises).volumeKg, 0.0)
+        assertEquals(setOf(work), prSetIds(listOf(finished)))
+    }
+
+    @Test
+    fun warmupPreviewRejectsInterveningEditsAndManualLogsAndInvalidValues() = runTest {
+        previousBench()
+        val row = firstExerciseOf(repo.startSession(premadeTemplateId("Push Day A"), null))
+        val before = repo.pendingWarmups(row.id).first()
+        assertEquals(2, before.size)
+        val ramp = listOf(WarmupStep(30.0, 8))
+        repo.editPendingWarmup(before.first(), WarmupStep(25.0, 9))
+        val edited = repo.pendingWarmups(row.id).first()
+        assertTrue(runCatching { repo.applyWarmups(row, null, before, emptyList(), ramp) }.isFailure)
+        assertTrue(runCatching { repo.logPendingWarmup(before.first()) }.isFailure)
+        assertTrue(runCatching { repo.editPendingWarmup(edited.last(), WarmupStep(1.0, 101)) }.isFailure)
+        assertTrue(runCatching { repo.applyWarmups(row, null, edited, emptyList(), emptyList()) }.isFailure)
+        assertTrue(runCatching {
+            repo.applyWarmups(row, null, edited, emptyList(), ramp + WarmupStep(Double.NaN, 5))
+        }.isFailure)
+        repo.logSet(row.id, SetType.WARMUP, 15.0, 9, 1)
+        assertTrue(runCatching { repo.applyWarmups(row, null, edited, emptyList(), ramp) }.isFailure)
+        assertEquals(edited, repo.pendingWarmups(row.id).first())
+        val logged = repo.loggedSets(row.id).first()
+        val deadline = repo.settingsStore.settings.first().restEndsAt
+        repo.applyWarmups(row, null, edited, logged, ramp)
+        assertEquals(30.0, repo.pendingWarmups(row.id).first().single().weightKg, 0.0)
+        assertEquals(logged, repo.loggedSets(row.id).first())
+        assertEquals(deadline, repo.settingsStore.settings.first().restEndsAt)
+        assertFalse(repo.session(row.sessionId)!!.structureDirty)
+    }
+
+    @Test
+    fun warmupsReplaceOnlyTheChosenSideAndBlockIncompatibleLogs() = runTest {
+        val template = premadeTemplateId("Push Day A")
+        val bench = seededId("exercise", "Bench Press")
+        repo.saveExercisePreferences(bench, null, null, null, true)
+        val previous = firstExerciseOf(repo.startSession(template, null))
+        repo.logSet(previous.id, SetType.WARMUP, 12.0, 8, 1, SetSide.LEFT)
+        repo.logSet(previous.id, SetType.WARMUP, 14.0, 6, 3, SetSide.RIGHT)
+        repo.logSet(previous.id, SetType.WORKING, 25.0, 8, 1, SetSide.LEFT)
+        repo.finishSession(previous.sessionId)
+        val row = firstExerciseOf(repo.startSession(template, null))
+        val before = repo.pendingWarmups(row.id).first()
+        assertEquals(listOf(SetSide.LEFT, SetSide.RIGHT), before.map { it.side })
+        repo.applyWarmups(row, SetSide.LEFT, before, emptyList(), listOf(WarmupStep(10.0, 8)))
+        val after = repo.pendingWarmups(row.id).first()
+        assertEquals(before.last(), after.single { it.side == SetSide.RIGHT })
+        assertEquals(10.0, after.single { it.side == SetSide.LEFT }.weightKg, 0.0)
+        repo.saveExercisePreferences(bench, null, null, null, false)
+        assertTrue(runCatching { repo.logPendingWarmup(after.first()) }.exceptionOrNull() is SessionValidationException)
+        assertTrue(repo.loggedSets(row.id).first().isEmpty())
+        repo.skipPendingWarmup(after.first())
+        repo.applyWarmups(row, null, listOf(after.last()), emptyList(), listOf(WarmupStep(8.0, 5)))
+        assertNull(repo.pendingWarmups(row.id).first().single().side)
+    }
 
     @Test
     fun startCopiesTheTemplateIntoSessionSnapshots() = runTest {

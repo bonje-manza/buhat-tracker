@@ -1,6 +1,7 @@
 package com.buhat.tracker.data.local
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -44,6 +45,24 @@ interface BuhatDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSets(sets: List<LoggedSet>): List<Long>
+
+    @Query("SELECT * FROM PendingWarmup WHERE sessionExerciseId = :id ORDER BY position")
+    fun observePendingWarmups(id: String): Flow<List<PendingWarmup>>
+
+    @Query("SELECT * FROM PendingWarmup WHERE sessionExerciseId = :id ORDER BY position")
+    suspend fun pendingWarmupsFor(id: String): List<PendingWarmup>
+
+    @Insert
+    suspend fun insertPendingWarmups(rows: List<PendingWarmup>): List<Long>
+
+    @Update
+    suspend fun updatePendingWarmup(row: PendingWarmup): Int
+
+    @Delete
+    suspend fun deletePendingWarmups(rows: List<PendingWarmup>): Int
+
+    @Query("DELETE FROM PendingWarmup WHERE sessionExerciseId IN (SELECT id FROM SessionExercise WHERE sessionId = :id)")
+    suspend fun clearSessionWarmups(id: String)
 
     @Query("SELECT * FROM Exercise WHERE archivedAt IS NULL ORDER BY name")
     fun observeExercises(): kotlinx.coroutines.flow.Flow<List<Exercise>>

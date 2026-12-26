@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -419,6 +420,7 @@ class ActiveWorkoutTest {
             container.repository.saveExercisePreferences(seededId("exercise", "Bench Press"), null, null, null, true)
         }
         startPushDayA()
+        awaitTag("target-exercise-settings")
         compose.onNodeWithTag("exercise-note").assertDoesNotExist()
         compose.onNodeWithTag("target-exercise-settings").performScrollTo().performClick()
         compose.onNodeWithTag("pref-note").performScrollTo().performTextReplacement("Keep elbows tucked")
@@ -1437,6 +1439,197 @@ class ActiveWorkoutTest {
 
     private fun lastSessionDate(at: Long): String =
         java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date(at))
+
+    @Test
+    fun pendingWarmupsEditLogAndSkipWithoutChangingTheReferenceOrWorkingForm() {
+        val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+        runBlocking {
+            val session = repo.startSession(seededId("template", "Push Day A"), null)
+            val bench = repo.sessionExercises(session).first().first()
+            repo.logSet(bench.id, SetType.WARMUP, 20.0, 10, 4)
+            repo.logSet(bench.id, SetType.WARMUP, 40.0, 5, 3)
+            repo.logSet(bench.id, SetType.WORKING, 80.0, 8, 2)
+            repo.finishSession(session)
+        }
+        startPushDayA()
+        awaitTagText("target-value", "82.5 kg × 6")
+        awaitTag("pending-2")
+        compose.onNodeWithTag("pending-1").assertTextContains("20 kg × 10", substring = true)
+        compose.onNodeWithText("0 logged").assertExists()
+        compose.onNodeWithTag("skip-rest").assertDoesNotExist()
+        compose.onNodeWithTag("weight-input").performTextReplacement("81")
+        compose.onNodeWithTag("pending-edit-1").performScrollTo().performClick()
+        compose.onNodeWithTag("edit-weight-input").performTextReplacement("22.5")
+        compose.onNodeWithTag("save-set").performClick()
+        awaitText("Warm-up 1 · 22.5 kg × 10 · RIR 4+")
+        compose.onNodeWithTag("pending-log-1").performScrollTo().performClick()
+        awaitRowText(1, "22.5 kg × 10")
+        awaitTag("skip-rest")
+        awaitText("Warm-up 1 · 40 kg × 5 · RIR 3")
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("pending-skip-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("pending-skip-1").performScrollTo().performClick()
+        awaitText("No pending warm-ups.")
+        compose.onNodeWithTag("weight-input").assertTextEquals("81")
+        compose.activityRule.scenario.recreate()
+        awaitText("No pending warm-ups.")
+        awaitRowText(1, "22.5 kg × 10")
+        compose.onNodeWithTag("set-row-2").assertDoesNotExist()
+        compose.onNodeWithTag("last-session-set-1").assert(hasText("20 kg × 10", substring = true))
+        compose.onNodeWithTag("target-value").assertTextEquals("82.5 kg × 6")
+    }
+
+    @Test
+    fun warmupCalculatorRequiresPositiveWeightAndAppliesOnlyEditedPreview() {
+        startPushDayA()
+        awaitTag("calculate-warmups")
+        compose.onNodeWithTag("calculate-warmups").performScrollTo().performClick()
+        compose.onNodeWithTag("warmup-working").assertTextContains("")
+        compose.onNodeWithTag("warmup-step").assertTextContains("2.5")
+        compose.onNodeWithTag("apply-warmups").assertIsNotEnabled()
+        compose.onNodeWithTag("warmup-working").performTextReplacement("100")
+        compose.onNodeWithTag("warmup-step").performTextReplacement("0")
+        compose.onNodeWithTag("apply-warmups").assertIsNotEnabled()
+        compose.onNodeWithTag("warmup-step").performTextReplacement("100")
+        compose.onNodeWithText("Lower the step or log a warm-up manually.").assertExists()
+        compose.onNodeWithTag("warmup-step").performTextReplacement("2.5")
+        compose.onNodeWithTag("preview-1").assertTextContains("40 kg × 8", substring = true)
+        compose.onNodeWithTag("preview-2").assertTextContains("60 kg × 5", substring = true)
+        compose.onNodeWithTag("preview-3").assertTextContains("80 kg × 3", substring = true)
+        compose.onNodeWithTag("preview-edit-2").performScrollTo().performClick()
+        compose.onNodeWithTag("edit-reps-input").performTextReplacement("6")
+        compose.onNodeWithTag("edit-rir-1").performScrollTo().performClick()
+        compose.onNodeWithTag("save-set").performClick()
+        compose.onNodeWithTag("apply-warmups").performClick()
+        awaitText("Warm-up 2 · 60 kg × 6 · RIR 1")
+        compose.onNodeWithTag("pending-3").assertTextContains("80 kg × 3 · RIR 2", substring = true)
+        compose.onNodeWithTag("weight-input").assertTextEquals("")
+        compose.onNodeWithText("0 logged").assertExists()
+        compose.onNodeWithTag("skip-rest").assertDoesNotExist()
+        compose.onNodeWithTag("calculate-warmups").performScrollTo().performClick()
+        compose.onNodeWithTag("warmup-working").performTextReplacement("50")
+        compose.onNodeWithTag("cancel-warmups").performClick()
+        compose.onNodeWithTag("pending-2").assertTextContains("60 kg × 6 · RIR 1", substring = true)
+    }
+
+    @Test
+    fun warmupEditorRejectsNonFinitePasteBeforeStepping() {
+        seedPreviousBenchSessionWithWarmup()
+        startPushDayA()
+        awaitTag("pending-edit-1")
+        compose.onNodeWithTag("pending-edit-1").performScrollTo().performClick()
+        compose.onNodeWithTag("edit-weight-input").performTextReplacement("NaN")
+        compose.onNodeWithTag("save-set").performClick()
+        compose.onNodeWithTag("edit-weight-input-plus").performScrollTo().performClick()
+        compose.onNodeWithTag("edit-weight-input").assertTextEquals("2.5")
+        compose.onNodeWithTag("save-set").performClick()
+        awaitText("Warm-up 1 · 2.5 kg × 10 · RIR 4+")
+        compose.onNodeWithText("0 logged").assertExists()
+    }
+
+    @Test
+    fun correctedSetUpdatesUntouchedPrefillAndPreservesAnEditedDraft() {
+        startPushDayA()
+        compose.onNodeWithTag("weight-input").performTextReplacement("80")
+        compose.onNodeWithTag("reps-input").performTextReplacement("8")
+        compose.onNodeWithTag("log-set").performScrollTo().performClick()
+        awaitRowText(1, "80 kg × 8")
+        fun correct(weight: String) {
+            compose.onNodeWithTag("set-row-1").performScrollTo().performClick()
+            compose.onNodeWithTag("edit-weight-input").performTextReplacement(weight)
+            compose.onNodeWithTag("save-set").performClick()
+            awaitRowText(1, "$weight kg × 8")
+        }
+        correct("60")
+        compose.onNodeWithTag("weight-input").assertTextEquals("60")
+        compose.onNodeWithTag("weight-input").performTextReplacement("65")
+        correct("55")
+        compose.onNodeWithTag("weight-input").assertTextEquals("65")
+    }
+
+    @Test
+    fun firstVisitPendingLogPreservesTheWorkingDraft() {
+        startPushDayA()
+        awaitTag("calculate-warmups")
+        compose.onNodeWithTag("weight-input").performTextReplacement("75")
+        compose.onNodeWithTag("reps-input").performTextReplacement("7")
+        compose.onNodeWithTag("rir-1").performScrollTo().performClick()
+        compose.onNodeWithTag("calculate-warmups").performScrollTo().performClick()
+        compose.onNodeWithTag("warmup-working").performTextReplacement("100")
+        compose.onNodeWithTag("apply-warmups").performClick()
+        awaitTag("pending-log-1")
+        compose.onNodeWithTag("pending-log-1").performScrollTo().performClick()
+        awaitRowText(1, "40 kg × 8")
+        compose.onNodeWithTag("weight-input").assertTextEquals("75")
+        compose.onNodeWithTag("reps-input").assertTextEquals("7")
+        compose.onNodeWithTag("rir-1").assertIsSelected()
+    }
+
+    @Test
+    fun warmupCalculatorUsesFirstTargetAndExerciseUnitOnTheSelectedSide() {
+        val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+        runBlocking {
+            repo.saveExercisePreferences(seededId("exercise", "Bench Press"), "LB", null, null, true)
+            val session = repo.startSession(seededId("template", "Push Day A"), null)
+            val bench = repo.sessionExercises(session).first().first()
+            repo.logSet(bench.id, SetType.WARMUP, lbToKg(25.0), 10, 4, SetSide.LEFT)
+            repo.logSet(bench.id, SetType.WORKING, 0.0, 6, 2, SetSide.LEFT)
+            repo.logSet(bench.id, SetType.WORKING, lbToKg(130.0), 8, 2, SetSide.RIGHT)
+            repo.logSet(bench.id, SetType.WORKING, lbToKg(120.0), 7, 2, SetSide.RIGHT)
+            repo.finishSession(session)
+        }
+        startPushDayA()
+        awaitTagText("target-value", "0 lb × 7")
+        compose.onNodeWithTag("calculate-warmups").performScrollTo().performClick()
+        compose.onNodeWithTag("warmup-working").assertTextContains("")
+        compose.onNodeWithTag("cancel-warmups").performClick()
+        compose.onNodeWithTag("segmented-Right").performScrollTo().performClick()
+        compose.onNodeWithTag("log-set").performScrollTo().performClick()
+        awaitRowText(1, "130 lb × 8")
+        compose.onNodeWithTag("segmented-Right").performScrollTo().performClick()
+        awaitTagText("target-value", "120 lb × 8")
+        compose.onNodeWithTag("calculate-warmups").performScrollTo().performClick()
+        compose.onNodeWithTag("warmup-working").assertTextContains("135")
+        compose.onNodeWithTag("warmup-step").assertTextContains("5")
+        compose.onNodeWithTag("preview-1").assertTextContains("55 lb × 8", substring = true)
+        compose.onNodeWithTag("preview-2").assertTextContains("80 lb × 5", substring = true)
+        compose.onNodeWithTag("preview-3").assertTextContains("110 lb × 3", substring = true)
+        compose.onNodeWithTag("warmup-step").performTextReplacement("10")
+        compose.onNodeWithTag("preview-edit-3").performScrollTo().performClick()
+        compose.onNodeWithTag("edit-weight-input").performTextReplacement("135")
+        compose.onNodeWithTag("save-set").performClick()
+        compose.onNodeWithText("Enter a positive weight below the working weight.").assertExists()
+        compose.onNodeWithTag("edit-weight-input").performTextReplacement("105")
+        compose.onNodeWithTag("save-set").performClick()
+        compose.onNodeWithTag("apply-warmups").performClick()
+        awaitTag("pending-4")
+        compose.onNodeWithTag("pending-1").assertTextContains("Left · 25 lb × 10", substring = true)
+        compose.onNodeWithTag("pending-2").assertTextContains("Right · 50 lb × 8", substring = true)
+        compose.onNodeWithTag("pending-4").assertTextContains("Right · 105 lb × 3", substring = true)
+        compose.onNodeWithTag("target-value").assertTextEquals("120 lb × 8")
+        compose.onNodeWithTag("set-row-2").assertDoesNotExist()
+    }
+
+    @Test
+    fun warmupPreviewCannotReplaceAQueueChangedWhileOpen() {
+        seedPreviousBenchSessionWithWarmup()
+        startPushDayA()
+        awaitTag("pending-1")
+        compose.onNodeWithTag("calculate-warmups").performScrollTo().performClick()
+        compose.onNodeWithTag("warmup-working").assertTextContains("82.5")
+        compose.onNodeWithTag("warmup-replacing").assertTextContains("40 kg × 10", substring = true)
+        runBlocking {
+            val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+            val bench = repo.sessionExercises(repo.activeSession().first()!!.id).first().first()
+            repo.skipPendingWarmup(repo.pendingWarmups(bench.id).first().single())
+        }
+        compose.onNodeWithTag("apply-warmups").performClick()
+        awaitText("Workout changed. Reopen the calculator.")
+        compose.onNodeWithTag("cancel-warmups").performClick()
+        awaitText("No pending warm-ups.")
+        compose.onNodeWithText("0 logged").assertExists()
+    }
 
     @Test
     fun lastSessionCardListsWarmupsAndWorkingSetsFromTheTargetSession() {

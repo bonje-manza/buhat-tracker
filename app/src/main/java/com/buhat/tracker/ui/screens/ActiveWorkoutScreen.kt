@@ -74,15 +74,19 @@ import com.buhat.tracker.data.Settings
 import com.buhat.tracker.data.WorkoutNoteRemovalRequired
 import com.buhat.tracker.data.local.Exercise
 import com.buhat.tracker.data.local.LoggedSet
+import com.buhat.tracker.data.local.PendingWarmup
 import com.buhat.tracker.data.local.SessionExercise
 import com.buhat.tracker.data.local.WorkoutSession
 import com.buhat.tracker.data.local.WorkoutStatus
+import com.buhat.tracker.data.replacedFor
 import com.buhat.tracker.data.toRecord
 import com.buhat.tracker.domain.HistorySession
 import com.buhat.tracker.domain.LoggedSetRecord
 import com.buhat.tracker.domain.MAX_NOTE_LENGTH
+import com.buhat.tracker.domain.Prefill
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
+import com.buhat.tracker.domain.WarmupStep
 import com.buhat.tracker.domain.WeightUnit
 import com.buhat.tracker.domain.defaultSide
 import com.buhat.tracker.domain.countsForProgression
@@ -101,6 +105,9 @@ import com.buhat.tracker.domain.restDeadlineElapsed
 import com.buhat.tracker.domain.rirLabel
 import com.buhat.tracker.domain.sourceSessionFor
 import com.buhat.tracker.domain.sourceSetForPosition
+import com.buhat.tracker.domain.validateSet
+import com.buhat.tracker.domain.warmupLoadInUnit
+import com.buhat.tracker.domain.warmupRamp
 import com.buhat.tracker.domain.weightIncrementKg
 import com.buhat.tracker.timer.RestTimer
 import com.buhat.tracker.ui.components.BuhatCard
@@ -110,8 +117,8 @@ import com.buhat.tracker.ui.components.BuhatSegmentedControl
 import com.buhat.tracker.ui.components.SetTypeBadge
 import com.buhat.tracker.ui.components.label
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
@@ -275,11 +282,15 @@ private fun ActiveSession(
     }
     val exerciseRow = details?.first
     val sets = details?.second.orEmpty()
-    val candidates by remember(selected?.exerciseId, session.templateIdSnapshot, session.gymId) {
-        selected?.let { repository.latestHistoryForExercise(it.exerciseId, session.templateIdSnapshot, session.gymId) }
-            ?: flowOf(emptyList())
-    }.collectAsState(emptyList())
-    val history = candidates.takeIf { it.firstOrNull()?.gymId == session.gymId }.orEmpty()
+    var candidates by remember(selected?.exerciseId, session.gymId) {
+        mutableStateOf<List<HistorySession>?>(null)
+    }
+    LaunchedEffect(selected?.exerciseId, session.gymId) {
+        val row = selected ?: return@LaunchedEffect
+        repository.latestHistoryForExercise(row.exerciseId, session.templateIdSnapshot, session.gymId)
+            .collect { candidates = it }
+    }
+    val history = candidates.orEmpty()
 
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var elapsedNow by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -411,7 +422,11 @@ private fun ActiveSession(
     }
     val unit = exerciseRow?.effectiveUnit(settings.unit) ?: settings.unit
     val target = selected?.let { nextTarget(source, it.repMin, it.repMax, unit) }
-    val prefill = prefillFor(source, records.lastOrNull { it.side == activeSide }, activeSide)
+    // Follow corrections until the user edits this position, then keep that draft across warm-up logs.
+    var draftSource by remember(selected?.id, selected?.exerciseId, activeSide, position) {
+        mutableStateOf<Prefill?>(null)
+    }
+    val prefill = draftSource ?: prefillFor(source, records.lastOrNull { it.side == activeSide }, activeSide)
     val referenceSession = selected?.let {
         sourceSessionFor(history, it.exerciseId, settings.previousSetSource, session.templateIdSnapshot)
     }
@@ -441,7 +456,7 @@ private fun ActiveSession(
     var repsText by rememberSaveable(selected?.id, activeSide, position, prefill.weightKg, prefill.reps) {
         mutableStateOf(prefill.reps?.toString() ?: "")
     }
-    var rir by rememberSaveable(selected?.id, activeSide, position, prefill.weightKg, prefill.reps) {
+    var rir by rememberSaveable(selected?.id, activeSide, position, prefill) {
         mutableStateOf(prefill.rir)
     }
     var typeIndex by rememberSaveable(selected?.id, records.count { it.setType.countsForProgression }) { mutableStateOf(1) }
@@ -457,16 +472,27 @@ private fun ActiveSession(
             "A workout needs at least one working set. Discard it instead?",
         )
     }
-    fun displayToKg(text: String): Double? =
-        text.trim().replace(',', '.').toDoubleOrNull()?.let { if (unit == WeightUnit.LB) lbToKg(it) else it }
-
     fun setWeight(kg: Double?) {
+        draftSource = prefill
         weightKg = kg
         weightText = kg?.let { formatWeightValue(it, unit) } ?: ""
     }
 
     fun stepWeight(delta: Int) {
         setWeight(((weightKg ?: 0.0) + delta * weightIncrementKg(unit)).coerceIn(0.0, 1000.0))
+    }
+
+    // A log can commit after navigation has disposed the countdown effect.
+    suspend fun syncRestAlarm() {
+        try {
+            val nextRest = repository.settingsStore.settings.first().restEndsAt
+                ?.takeIf { it > System.currentTimeMillis() }
+            if (nextRest != null) restTimer.start(nextRest) else restTimer.cancel()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw SessionValidationException("Set saved, but the rest alarm could not be updated.")
+        }
     }
 
     fun log() {
@@ -486,9 +512,7 @@ private fun ActiveSession(
             try {
                 withContext(NonCancellable) {
                     repository.logSet(exercise.id, SET_TYPES[typeIndex], kg, reps, rir, side = activeSide)
-                    val nextRest = repository.settingsStore.settings.first().restEndsAt
-                        ?.takeIf { it > System.currentTimeMillis() }
-                    if (nextRest != null) restTimer.start(nextRest) else restTimer.cancel()
+                    syncRestAlarm()
                 }
                 error = null
             } catch (e: SessionValidationException) {
@@ -896,6 +920,16 @@ private fun ActiveSession(
         Spacer(Modifier.height(16.dp))
     }
 
+    if (exercise != null && details != null && settingsResult != null && candidates != null) {
+        key(exercise.id, exercise.exerciseId, unit) {
+            WarmupCard(repository, exercise, activeSide, unit, referenceSets, sets) { row ->
+                repository.logPendingWarmup(row)
+                syncRestAlarm()
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+
     BuhatCard(Modifier.testTag("logged-sets")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -978,15 +1012,20 @@ private fun ActiveSession(
             typeIndex = typeIndex,
             onTypeIndexChange = { typeIndex = it },
             weightText = weightText,
-            onWeightChange = { text -> weightText = text; weightKg = displayToKg(text) },
+            onWeightChange = { text ->
+                draftSource = prefill
+                weightText = text
+                weightKg = displayToKg(text, unit)
+            },
             onWeightStep = ::stepWeight,
             repsText = repsText,
-            onRepsChange = { repsText = it },
+            onRepsChange = { draftSource = prefill; repsText = it },
             onRepsStep = { delta ->
+                draftSource = prefill
                 repsText = ((repsText.toIntOrNull() ?: 0) + delta).coerceIn(0, 100).toString()
             },
             rir = rir,
-            onRirChange = { rir = it },
+            onRirChange = { draftSource = prefill; rir = it },
             unit = unit,
         )
         Spacer(Modifier.height(16.dp))
@@ -1050,7 +1089,11 @@ private fun ActiveSession(
 
     editing?.let { set ->
         SetEditorDialog(
-            set = set,
+            initialWeightKg = set.weightKg,
+            initialReps = set.reps,
+            initialRir = set.rir ?: 2,
+            initialType = set.setType,
+            initialSide = set.side,
             unit = unit,
             isUnilateral = unilateral,
             onDismiss = { editing = null },
@@ -1539,31 +1582,263 @@ private fun ExerciseOrderDialog(
     )
 }
 
+private fun SetSide.label() = if (this == SetSide.LEFT) "Left" else "Right"
+
+private fun PendingWarmup.description(unit: WeightUnit) = buildString {
+    side?.let { append("${it.label()} · ") }
+    append("${formatWeight(weightKg, unit)} × $reps")
+    rir?.let { append(" · RIR ${rirLabel(it)}") }
+}
+
+@Composable
+private fun WarmupCard(
+    repository: BuhatRepository,
+    exercise: SessionExercise,
+    side: SetSide?,
+    unit: WeightUnit,
+    referenceSets: List<LoggedSetRecord>,
+    sets: List<LoggedSet>,
+    onLog: suspend (PendingWarmup) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var loadFailed by remember { mutableStateOf(false) }
+    var retry by remember { mutableStateOf(0) }
+    val pending by remember(retry) {
+        repository.pendingWarmups(exercise.id).catch { loadFailed = true }
+    }.collectAsState(initial = null)
+    var editing by remember { mutableStateOf<PendingWarmup?>(null) }
+    var calculating by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun save(action: suspend () -> Unit) {
+        if (saving) return
+        saving = true
+        error = null
+        scope.launch {
+            try {
+                withContext(NonCancellable) { action() }
+                editing = null
+                calculating = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "Could not save warm-ups. Try again."
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    val queue = pending
+    BuhatCard(Modifier.testTag("warmups")) {
+        Text("Warm-ups", style = MaterialTheme.typography.titleLarge)
+        if (loadFailed) {
+            Text("Could not load warm-ups.", color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = { loadFailed = false; retry++ }, modifier = Modifier.testTag("retry-warmups")) {
+                Text("Retry")
+            }
+        } else if (queue == null) {
+            Text("Loading warm-ups…")
+        } else {
+            if (queue.isEmpty()) Text("No pending warm-ups.")
+            queue.forEachIndexed { index, row ->
+                val number = index + 1
+                val compatible = (row.side == null) == (side == null)
+                Text("Warm-up $number · ${row.description(unit)}", Modifier.testTag("pending-$number"))
+                if (!compatible) Text("Exercise sides changed. Skip or recalculate this warm-up.")
+                Row {
+                    TextButton(
+                        onClick = { error = null; editing = row },
+                        enabled = !saving && compatible,
+                        modifier = Modifier.testTag("pending-edit-$number")
+                            .semantics { contentDescription = "Edit warm-up $number" },
+                    ) { Text("Edit") }
+                    TextButton(
+                        onClick = { save { onLog(row) } },
+                        enabled = !saving && compatible,
+                        modifier = Modifier.testTag("pending-log-$number")
+                            .semantics { contentDescription = "Log warm-up $number" },
+                    ) { Text("Log") }
+                    TextButton(
+                        onClick = { save { repository.skipPendingWarmup(row) } },
+                        enabled = !saving,
+                        modifier = Modifier.testTag("pending-skip-$number")
+                            .semantics { contentDescription = "Skip warm-up $number" },
+                    ) { Text("Skip") }
+                }
+            }
+            TextButton(
+                onClick = { error = null; calculating = true },
+                enabled = !saving,
+                modifier = Modifier.testTag("calculate-warmups"),
+            ) { Text("Calculate warm-ups" + (side?.let { " · ${it.label()}" } ?: "")) }
+        }
+        if (!calculating && editing == null) error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+    editing?.let { row ->
+        SetEditorDialog(
+            row.weightKg, row.reps, row.rir, unit,
+            saving = saving,
+            saveError = error,
+            onDismiss = { editing = null; error = null },
+            onSave = { _, kg, reps, rir, _ ->
+                save { repository.editPendingWarmup(row, WarmupStep(kg, reps, rir)) }
+            },
+        )
+    }
+    if (calculating && queue != null) {
+        // Freeze exactly what the user opened, even if Room emits a new queue or a log changes the active side.
+        val original = remember { queue }
+        val logged = remember { sets }
+        val selectedSide = remember { side }
+        val target = remember {
+            val first = numberWorkingSets(referenceSets, selectedSide).firstOrNull()?.set
+            nextTarget(first, exercise.repMin, exercise.repMax, unit).weightKg?.takeIf { it > 0 }
+        }
+        WarmupCalculator(
+            target, unit, selectedSide, original.filter { it.replacedFor(selectedSide) }, saving, error,
+            onDismiss = { calculating = false; error = null },
+            onApply = { steps ->
+                save { repository.applyWarmups(exercise, selectedSide, original, logged, steps) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun WarmupCalculator(
+    target: Double?,
+    unit: WeightUnit,
+    side: SetSide?,
+    replacing: List<PendingWarmup>,
+    saving: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onApply: (List<WarmupStep>) -> Unit,
+) {
+    val suffix = if (unit == WeightUnit.LB) "lb" else "kg"
+    var workingText by remember { mutableStateOf(target?.let { formatWeightValue(it, unit) }.orEmpty()) }
+    var workingKg by remember { mutableStateOf(target) }
+    var stepText by remember { mutableStateOf(formatWeightValue(weightIncrementKg(unit), unit)) }
+    val kg = workingKg ?: 0.0
+    val step = stepText.trim().replace(',', '.').toDoubleOrNull() ?: 0.0
+    var steps by remember(workingText, stepText) { mutableStateOf(warmupRamp(kg, step, unit)) }
+    var editing by remember { mutableStateOf<Int?>(null) }
+    val problem = when {
+        kg <= 0 || validateSet(kg, 0, null) != null -> "Enter a positive working weight up to 1,000 kg."
+        !step.isFinite() || step <= 0 -> "Enter a positive step."
+        steps.isEmpty() -> "Lower the step or log a warm-up manually."
+        else -> null
+    }
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("Calculate warm-ups" + (side?.let { " · ${it.label()}" } ?: "")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = workingText,
+                    onValueChange = { workingText = it; workingKg = displayToKg(it, unit) },
+                    label = { Text("Working weight ($suffix)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    enabled = !saving,
+                    modifier = Modifier.testTag("warmup-working"),
+                )
+                OutlinedTextField(
+                    value = stepText,
+                    onValueChange = { stepText = it },
+                    label = { Text("Step ($suffix)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    enabled = !saving,
+                    modifier = Modifier.testTag("warmup-step"),
+                )
+                Text(
+                    if (replacing.isEmpty()) "Adds pending warm-ups." else
+                        "Replaces pending:\n" + replacing.joinToString("\n") { it.description(unit) },
+                    modifier = Modifier.testTag("warmup-replacing"),
+                )
+                if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error)
+                else Text("Preview", style = MaterialTheme.typography.titleMedium)
+                steps.forEachIndexed { index, row ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${formatWeight(row.weightKg, unit)} × ${row.reps} · RIR ${rirLabel(row.rir ?: 2)}",
+                            Modifier.weight(1f).testTag("preview-${index + 1}"),
+                        )
+                        TextButton(
+                            onClick = { editing = index },
+                            enabled = !saving,
+                            modifier = Modifier.testTag("preview-edit-${index + 1}")
+                                .semantics { contentDescription = "Edit preview warm-up ${index + 1}" },
+                        ) { Text("Edit") }
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !saving && problem == null,
+                onClick = { onApply(steps) },
+                modifier = Modifier.testTag("apply-warmups"),
+            ) { Text("Apply") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !saving, modifier = Modifier.testTag("cancel-warmups")) {
+                Text("Cancel")
+            }
+        },
+    )
+    editing?.let { index ->
+        val row = steps[index]
+        SetEditorDialog(
+            row.weightKg, row.reps, row.rir, unit,
+            workingKg = kg,
+            onDismiss = { editing = null },
+            onSave = { _, weight, reps, rir, _ ->
+                steps = steps.toMutableList().apply { this[index] = WarmupStep(weight, reps, rir) }
+                editing = null
+            },
+        )
+    }
+}
+
+private fun displayToKg(text: String, unit: WeightUnit): Double? =
+    text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
+        ?.let { if (unit == WeightUnit.LB) lbToKg(it) else it }
+
 @Composable
 private fun SetEditorDialog(
-    set: LoggedSet,
+    initialWeightKg: Double,
+    initialReps: Int,
+    initialRir: Int?,
     unit: WeightUnit,
-    isUnilateral: Boolean,
+    initialType: SetType? = null,
+    initialSide: SetSide? = null,
+    isUnilateral: Boolean = false,
+    workingKg: Double? = null,
+    saving: Boolean = false,
+    saveError: String? = null,
     onDismiss: () -> Unit,
     onSave: (SetType, Double, Int, Int?, SetSide?) -> Unit,
-    onDelete: () -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
-    var typeIndex by remember(set.id) { mutableStateOf(SET_TYPES.indexOf(set.setType)) }
-    var side by remember(set.id) { mutableStateOf(set.side) }
-    var weightText by remember(set.id) { mutableStateOf(formatWeightValue(set.weightKg, unit)) }
-    var weightKg by remember(set.id) { mutableStateOf<Double?>(set.weightKg) }
-    var repsText by remember(set.id) { mutableStateOf(set.reps.toString()) }
-    fun parseWeight(text: String): Double? =
-        text.trim().replace(',', '.').toDoubleOrNull()?.let { if (unit == WeightUnit.LB) lbToKg(it) else it }
-    var rir by remember(set.id) { mutableStateOf(set.rir ?: 2) }
-    var error by remember(set.id) { mutableStateOf<String?>(null) }
+    var typeIndex by remember { mutableStateOf(initialType?.let { SET_TYPES.indexOf(it) }) }
+    var side by remember { mutableStateOf(initialSide) }
+    var weightText by remember { mutableStateOf(formatWeightValue(initialWeightKg, unit)) }
+    var weightKg by remember { mutableStateOf<Double?>(initialWeightKg) }
+    var repsText by remember { mutableStateOf(initialReps.toString()) }
+    var rir by remember { mutableStateOf(initialRir) }
+    var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Edit set") },
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(if (initialType == null) "Edit warm-up" else "Edit set") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (isUnilateral || set.side != null) {
+                if (isUnilateral || initialSide != null) {
                     if (side == null) Text("No side recorded", style = MaterialTheme.typography.bodyMedium)
                     BuhatSegmentedControl(
                         options = SIDE_LABELS,
@@ -1578,7 +1853,7 @@ private fun SetEditorDialog(
                     typeIndex = typeIndex,
                     onTypeIndexChange = { typeIndex = it },
                     weightText = weightText,
-                    onWeightChange = { text -> weightText = text; weightKg = parseWeight(text) },
+                    onWeightChange = { text -> weightText = text; weightKg = displayToKg(text, unit) },
                     onWeightStep = { delta ->
                         val next = ((weightKg ?: 0.0) + delta * weightIncrementKg(unit)).coerceIn(0.0, 1000.0)
                         weightKg = next
@@ -1594,7 +1869,7 @@ private fun SetEditorDialog(
                     unit = unit,
                     tagPrefix = "edit-",
                 )
-                error?.let {
+                (error ?: saveError)?.let {
                     Text(
                         text = it,
                         color = MaterialTheme.colorScheme.error,
@@ -1608,20 +1883,19 @@ private fun SetEditorDialog(
                 onClick = {
                     val weight = weightKg
                     val reps = repsText.trim().toIntOrNull()
-                    if (weight == null) {
-                        error = "Enter a weight."
-                    } else if (reps == null) {
-                        error = "Enter reps."
-                    } else {
-                        onSave(
-                            SET_TYPES[typeIndex],
-                            weight,
-                            reps,
-                            rir,
-                            side,
-                        )
+                    error = when {
+                        weight == null -> "Enter a weight."
+                        reps == null -> "Enter reps."
+                        workingKg != null && (weight <= 0 ||
+                            warmupLoadInUnit(weight, unit) >= warmupLoadInUnit(workingKg, unit)) ->
+                            "Enter a positive weight below the working weight."
+                        else -> validateSet(weight, reps, rir)
+                    }
+                    if (error == null && weight != null && reps != null) {
+                        onSave(typeIndex?.let { SET_TYPES[it] } ?: SetType.WARMUP, weight, reps, rir, side)
                     }
                 },
+                enabled = !saving,
                 modifier = Modifier.testTag("save-set"),
             ) {
                 Text("Save")
@@ -1629,10 +1903,12 @@ private fun SetEditorDialog(
         },
         dismissButton = {
             Row {
-                TextButton(onClick = onDelete, modifier = Modifier.testTag("delete-set")) {
-                    Text("Delete")
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete, modifier = Modifier.testTag("delete-set")) {
+                        Text("Delete")
+                    }
                 }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") }
             }
         },
     )
@@ -1640,7 +1916,7 @@ private fun SetEditorDialog(
 
 @Composable
 private fun SetFields(
-    typeIndex: Int,
+    typeIndex: Int?,
     onTypeIndexChange: (Int) -> Unit,
     weightText: String,
     onWeightChange: (String) -> Unit,
@@ -1648,19 +1924,21 @@ private fun SetFields(
     repsText: String,
     onRepsChange: (String) -> Unit,
     onRepsStep: (Int) -> Unit,
-    rir: Int,
+    rir: Int?,
     onRirChange: (Int) -> Unit,
     unit: WeightUnit,
     tagPrefix: String = "",
 ) {
-    BuhatSegmentedControl(
-        options = SET_TYPE_LABELS,
-        selectedIndex = typeIndex,
-        onSelect = onTypeIndexChange,
-        selectedColor = MaterialTheme.colorScheme.secondary,
-        selectedContentColor = MaterialTheme.colorScheme.onSecondary,
-    )
-    Spacer(Modifier.height(12.dp))
+    if (typeIndex != null) {
+        BuhatSegmentedControl(
+            options = SET_TYPE_LABELS,
+            selectedIndex = typeIndex,
+            onSelect = onTypeIndexChange,
+            selectedColor = MaterialTheme.colorScheme.secondary,
+            selectedContentColor = MaterialTheme.colorScheme.onSecondary,
+        )
+        Spacer(Modifier.height(12.dp))
+    }
     NumberField(
         label = "Weight (${if (unit == WeightUnit.KG) "kg" else "lb"})",
         value = weightText,
@@ -1687,8 +1965,8 @@ private fun SetFields(
 }
 
 @Composable
-private fun RirSelector(rir: Int, onRirChange: (Int) -> Unit, tagPrefix: String) {
-    val selectedValue = rir.coerceAtMost(4)
+private fun RirSelector(rir: Int?, onRirChange: (Int) -> Unit, tagPrefix: String) {
+    val selectedValue = rir?.coerceAtMost(4)
     Row(
         modifier = Modifier.selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

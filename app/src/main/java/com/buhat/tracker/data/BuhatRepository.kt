@@ -9,6 +9,7 @@ import com.buhat.tracker.data.local.FinishedWorkout
 import com.buhat.tracker.data.local.Gym
 import com.buhat.tracker.data.local.HistorySetRow
 import com.buhat.tracker.data.local.LoggedSet
+import com.buhat.tracker.data.local.PendingWarmup
 import com.buhat.tracker.data.local.ProfileStats
 import com.buhat.tracker.data.local.SessionExercise
 import com.buhat.tracker.data.local.Template
@@ -29,15 +30,18 @@ import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.domain.StrongCsvException
 import com.buhat.tracker.domain.StrongWorkout
 import com.buhat.tracker.domain.TemplateExerciseDraft
+import com.buhat.tracker.domain.WarmupStep
 import com.buhat.tracker.domain.WeightUnit
 import com.buhat.tracker.domain.countsForProgression
 import com.buhat.tracker.domain.effectiveWorkingRest
+import com.buhat.tracker.domain.historicalWarmups
 import com.buhat.tracker.domain.homeWindowStart
 import com.buhat.tracker.domain.parseStrongCsv
 import com.buhat.tracker.domain.priorWindowStart
 import com.buhat.tracker.domain.renumberWorkingSets
 import com.buhat.tracker.domain.restEndsAt
 import com.buhat.tracker.domain.restSecondsFor
+import com.buhat.tracker.domain.sourceSessionFor
 import com.buhat.tracker.domain.validateExerciseName
 import com.buhat.tracker.domain.validatePrescription
 import com.buhat.tracker.domain.validateSet
@@ -66,6 +70,9 @@ class SessionValidationException(message: String) : Exception(message)
 class WorkoutNoteRemovalRequired(val note: String) : Exception("Confirm removal of the workout note.")
 
 class NoWorkingSetsException : Exception("Log at least one working set before finishing.")
+
+// After a side-mode change, recalculating also replaces rows that can no longer be logged.
+fun PendingWarmup.replacedFor(selected: SetSide?) = side == null || selected == null || side == selected
 
 private const val ACTIVE_WORKOUT_BLOCK = "Finish or discard the workout first."
 
@@ -377,21 +384,18 @@ class BuhatRepository(
             val exercise = dao.exerciseById(exerciseId)
                 ?: throw SessionValidationException("Exercise not found.")
             val id = UUID.randomUUID().toString()
-            dao.insertSessionExercises(
-                listOf(
-                    SessionExercise(
-                        id = id,
-                        sessionId = sessionId,
-                        exerciseId = exerciseId,
-                        exerciseNameSnapshot = exercise.name,
-                        position = (rows.maxOfOrNull { it.position } ?: 0) + 1,
-                        workingSets = workingSets,
-                        repMin = repMin,
-                        repMax = repMax,
-                        targetRir = targetRir,
-                    ),
-                ),
+            val added = SessionExercise(
+                id = id,
+                sessionId = sessionId,
+                exerciseId = exerciseId,
+                exerciseNameSnapshot = exercise.name,
+                position = (rows.maxOfOrNull { it.position } ?: 0) + 1,
+                workingSets = workingSets,
+                repMin = repMin,
+                repMax = repMax,
+                targetRir = targetRir,
             )
+            insertSessionExercises(dao, sessionId, listOf(added))
             dao.markSessionStructureDirty(sessionId)
             id
         }
@@ -453,11 +457,12 @@ class BuhatRepository(
                 }
                 val exercise = dao.exerciseById(exerciseId)
                     ?: throw SessionValidationException("Exercise not found.")
+                removePending(dao, dao.pendingWarmupsFor(row.id))
                 if (dao.selectSetsFor(row.id).isEmpty()) {
                     requireNoteRemovalConfirmation(row, confirmedNote)
-                    dao.updateSessionExercise(
-                        row.copy(exerciseId = exerciseId, exerciseNameSnapshot = exercise.name, note = null),
-                    )
+                    val replacement = row.copy(exerciseId = exerciseId, exerciseNameSnapshot = exercise.name, note = null)
+                    dao.updateSessionExercise(replacement)
+                    seedWarmups(dao, row.sessionId, listOf(replacement))
                     dao.markSessionStructureDirty(row.sessionId)
                     return@withTransaction row.id
                 }
@@ -477,7 +482,7 @@ class BuhatRepository(
                 val index = rows.indexOfFirst { it.id == row.id }
                 val order = rows.toMutableList().apply { add(index + 1, replacement) }
                 dao.negateSessionExercisePositions(row.sessionId)
-                dao.insertSessionExercises(listOf(replacement))
+                insertSessionExercises(dao, row.sessionId, listOf(replacement))
                 order.forEachIndexed { position, item -> dao.updateSessionExercisePosition(item.id, position + 1) }
                 dao.markSessionStructureDirty(row.sessionId)
                 replacement.id
@@ -515,6 +520,93 @@ class BuhatRepository(
 
     fun loggedSets(sessionExerciseId: String): Flow<List<LoggedSet>> =
         database.dao().observeSetsFor(sessionExerciseId)
+
+    fun pendingWarmups(id: String) = database.dao().observePendingWarmups(id)
+
+    private suspend fun insertSessionExercises(dao: BuhatDao, sessionId: String, rows: List<SessionExercise>) {
+        if (-1L in dao.insertSessionExercises(rows)) throw SessionValidationException("Could not save exercises. Try again.")
+        seedWarmups(dao, sessionId, rows)
+    }
+
+    private suspend fun seedWarmups(dao: BuhatDao, sessionId: String, rows: List<SessionExercise>) {
+        val session = requireActiveSession(dao, sessionId)
+        val source = settingsStore.settings.first().previousSetSource
+        for (row in rows) {
+            val history = latestHistoryForExercise(row.exerciseId, session.templateIdSnapshot, session.gymId).first()
+            val previous = sourceSessionFor(history, row.exerciseId, source, session.templateIdSnapshot) ?: continue
+            val unilateral = dao.exerciseById(row.exerciseId)?.isUnilateral == true
+            val warmups = historicalWarmups(previous, row.exerciseId, unilateral)
+            insertPending(dao, warmups.mapIndexed { index, set ->
+                PendingWarmup(UUID.randomUUID().toString(), row.id, index + 1, set.weightKg, set.reps, set.rir, set.side)
+            })
+        }
+    }
+
+    private suspend fun insertPending(dao: BuhatDao, rows: List<PendingWarmup>) {
+        if (-1L in dao.insertPendingWarmups(rows)) throw SessionValidationException("Could not save warm-ups.")
+    }
+
+    private suspend fun removePending(dao: BuhatDao, rows: List<PendingWarmup>) {
+        if (dao.deletePendingWarmups(rows) != rows.size) throw SessionValidationException("Could not remove warm-ups.")
+    }
+
+    private suspend fun requirePending(dao: BuhatDao, row: PendingWarmup): SessionExercise {
+        val exercise = requireActiveSessionExercise(dao, row.sessionExerciseId)
+        if (row !in dao.pendingWarmupsFor(exercise.id)) throw SessionValidationException("Warm-up changed. Try again.")
+        return exercise
+    }
+
+    private suspend fun requireWarmupSide(dao: BuhatDao, exercise: SessionExercise, side: SetSide?) {
+        if ((dao.exerciseById(exercise.exerciseId)?.isUnilateral == true) != (side != null)) {
+            throw SessionValidationException("Exercise sides changed. Skip or recalculate this warm-up.")
+        }
+    }
+
+    suspend fun editPendingWarmup(row: PendingWarmup, step: WarmupStep) = sessionWriteMutex.withLock {
+        validateSet(step.weightKg, step.reps, step.rir)?.let { throw SessionValidationException(it) }
+        database.withTransaction {
+            val dao = database.dao()
+            requirePending(dao, row)
+            val edited = row.copy(weightKg = step.weightKg, reps = step.reps, rir = step.rir)
+            if (dao.updatePendingWarmup(edited) != 1) throw SessionValidationException("Could not edit warm-up.")
+        }
+    }
+
+    suspend fun skipPendingWarmup(row: PendingWarmup) = sessionWriteMutex.withLock {
+        database.withTransaction {
+            val dao = database.dao()
+            requirePending(dao, row)
+            removePending(dao, listOf(row))
+        }
+    }
+
+    suspend fun applyWarmups(
+        exercise: SessionExercise,
+        side: SetSide?,
+        expectedPending: List<PendingWarmup>,
+        expectedSets: List<LoggedSet>,
+        steps: List<WarmupStep>,
+    ) = sessionWriteMutex.withLock {
+        database.withTransaction {
+            val dao = database.dao()
+            val current = requireActiveSessionExercise(dao, exercise.id)
+            val pending = dao.pendingWarmupsFor(exercise.id)
+            if (current.exerciseId != exercise.exerciseId || pending != expectedPending ||
+                dao.selectSetsFor(exercise.id) != expectedSets
+            ) throw SessionValidationException("Workout changed. Reopen the calculator.")
+            requireWarmupSide(dao, current, side)
+            if (steps.isEmpty()) throw SessionValidationException("No warm-ups to apply.")
+            val (replaced, kept) = pending.partition { it.replacedFor(side) }
+            val start = (kept.lastOrNull()?.position ?: 0) + 1
+            val rows = steps.mapIndexed { index, step ->
+                validateSet(step.weightKg, step.reps, step.rir)?.let { throw SessionValidationException(it) }
+                if (step.weightKg <= 0) throw SessionValidationException("Enter a positive warm-up weight.")
+                PendingWarmup(UUID.randomUUID().toString(), exercise.id, start + index, step.weightKg, step.reps, step.rir, side)
+            }
+            removePending(dao, replaced)
+            insertPending(dao, rows)
+        }
+    }
 
     fun history(): Flow<List<HistorySession>> =
         database.dao().observeFinishedWorkouts().map { workouts -> workouts.map { it.toHistorySession() } }
@@ -637,7 +729,9 @@ class BuhatRepository(
                         ),
                     ),
                 )
-                val exercises = dao.insertSessionExercises(
+                if (-1L in inserted) throw SessionValidationException("Could not start workout. Try again.")
+                insertSessionExercises(
+                    dao, sessionId,
                     rows.map { row ->
                         SessionExercise(
                             id = UUID.randomUUID().toString(),
@@ -652,7 +746,6 @@ class BuhatRepository(
                         )
                     },
                 )
-                if (-1L in inserted || -1L in exercises) throw SessionValidationException("Could not start workout. Try again.")
                 if (active != null) {
                     val deadline = settingsStore.settings.first().restEndsAt
                     if (deadline != null && settingsStore.clearRestIfMatches(deadline)) clearedRest = deadline
@@ -675,51 +768,50 @@ class BuhatRepository(
         reps: Int,
         rir: Int?,
         side: SetSide? = null,
+    ): String = saveSet(sessionExerciseId, setType, weightKg, reps, rir, side, null)
+
+    suspend fun logPendingWarmup(row: PendingWarmup): String =
+        saveSet(row.sessionExerciseId, SetType.WARMUP, row.weightKg, row.reps, row.rir, row.side, row)
+
+    private suspend fun saveSet(
+        sessionExerciseId: String,
+        setType: SetType,
+        weightKg: Double,
+        reps: Int,
+        rir: Int?,
+        side: SetSide?,
+        pending: PendingWarmup?,
     ): String = sessionWriteMutex.withLock {
         validateSet(weightKg, reps, rir)?.let { throw SessionValidationException(it) }
         val dao = database.dao()
-        if (!dao.sessionExerciseIsActive(sessionExerciseId)) {
-            throw SessionValidationException("Workout is not active.")
-        }
-        val workingIndex = if (setType.countsForProgression) {
-            val existing = dao.selectSetsFor(sessionExerciseId)
-            (existing.maxOfOrNull { it.workingIndex ?: 0 } ?: 0) + 1
-        } else {
-            null
-        }
         val id = UUID.randomUUID().toString()
-        val now = System.currentTimeMillis()
-        val rowIds = dao.insertSets(
-            listOf(
-                LoggedSet(
-                    id = id,
-                    sessionExerciseId = sessionExerciseId,
-                    setType = setType,
-                    workingIndex = workingIndex,
-                    weightKg = weightKg,
-                    reps = reps,
-                    rir = rir,
-                    completedAt = now,
-                    side = side,
-                ),
-            ),
-        )
-        if (rowIds.any { it == -1L }) throw SessionValidationException("Could not save the set. Try again.")
-        val current = settingsStore.settings.first()
-        val exercise = dao.sessionExerciseById(sessionExerciseId)?.let { dao.exerciseById(it.exerciseId) }
-        val workingSeconds = exercise?.effectiveWorkingRest(current.restWorkingSeconds)
-            ?: current.restWorkingSeconds
-        settingsStore.setRestEndsAt(
-            restEndsAt(
-                now,
-                restSecondsFor(
-                    setType,
-                    current.restWarmupSeconds,
-                    workingSeconds,
-                    current.restFailureSeconds,
-                ),
-            ),
-        )
+        database.withTransaction {
+            if (pending != null) {
+                requireWarmupSide(dao, requirePending(dao, pending), side)
+                removePending(dao, listOf(pending))
+            } else if (!dao.sessionExerciseIsActive(sessionExerciseId)) {
+                throw SessionValidationException("Workout is not active.")
+            }
+            val workingIndex = if (setType.countsForProgression) {
+                (dao.selectSetsFor(sessionExerciseId).maxOfOrNull { it.workingIndex ?: 0 } ?: 0) + 1
+            } else null
+            val set = LoggedSet(id, sessionExerciseId, setType, workingIndex, weightKg, reps, rir, System.currentTimeMillis(), side)
+            if (-1L in dao.insertSets(listOf(set))) throw SessionValidationException("Could not save the set. Try again.")
+        }
+        try {
+            val current = settingsStore.settings.first()
+            val exercise = dao.sessionExerciseById(sessionExerciseId)?.let { dao.exerciseById(it.exerciseId) }
+            val seconds = restSecondsFor(
+                setType, current.restWarmupSeconds,
+                exercise?.effectiveWorkingRest(current.restWorkingSeconds) ?: current.restWorkingSeconds,
+                current.restFailureSeconds,
+            )
+            settingsStore.setRestEndsAt(restEndsAt(System.currentTimeMillis(), seconds))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw SessionValidationException("Set saved, but rest could not start.")
+        }
         id
     }
 
@@ -767,6 +859,7 @@ class BuhatRepository(
         if (session.status != WorkoutStatus.ACTIVE) return@withLock
         database.withTransaction {
             if (dao.workingSetCount(sessionId) == 0) throw NoWorkingSetsException()
+            dao.clearSessionWarmups(sessionId)
             if (updateTemplate) {
                 val rows = dao.sessionExercisesFor(sessionId)
                 val replacedIds = rows.mapNotNull { it.replacesSessionExerciseId }.toSet()
