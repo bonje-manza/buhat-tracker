@@ -1642,7 +1642,7 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [x] Read `AGENTS.md`, section 4.9, the cited finish/navigation/history code, and the relevant existing tests. Use Graphify first when available and verify results against the local checkout.
+- [x] Read `AGENTS.md`, section 4.9, the cited finish/navigation/history code, and the relevant existing tests.
 - [x] Add the pure totals helper and hand-expected tests using section 4.9.6, including warmups, failure, both sides, zero weight, zero reps, repeated IDs, and empty exercise rows.
 - [x] Add the selected FINISHED-workout DAO/repository flow using existing relations, including timestamps and occurrence identities. Verify ACTIVE, missing, and deleted IDs never produce another workout.
 - [x] Add the summary screen, using snapshot names, frozen duration, existing formatting, all set records, and imported notes. Add loading/error/missing states.
