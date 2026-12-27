@@ -51,6 +51,7 @@ import com.buhat.tracker.data.local.WorkoutStatus
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.domain.TemplateExerciseDraft
+import com.buhat.tracker.domain.TrainingLevel
 import com.buhat.tracker.domain.WeightUnit
 import com.buhat.tracker.timer.RestTimer
 import com.buhat.tracker.ui.screens.WorkoutSummaryScreen
@@ -274,13 +275,19 @@ class WorkoutSummaryScreenTest {
 
     @Test fun savedWorkoutSharesOnlyPerformedExercisesAndFullAddsTheirSets() {
         val id = seedSummaryFixture()
-        runBlocking {
+        val gym = runBlocking {
+            val store = container.profileStore
+            store.save(store.profile.first().copy(trainingLevel = TrainingLevel.INTERMEDIATE))
             container.database.dao().insertExercises(listOf(
                 Exercise("fixture-bench", "Library name", muscleGroup = "Chest", equipment = "Barbell",
                     isCustom = true, createdAt = 1L, weightUnitOverride = "LB", note = "Private cue"),
             ))
+            val gymId = container.repository.createGym("Private North")
+            container.repository.assignGym(setOf(id), gymId)
+            gymId
         }
         openHistorySummary(id)
+        summaryItem("summary-gym").assertTextEquals("Private North")
         compose.onNodeWithText("Share").performClick()
         awaitTag("share-page")
         compose.onNodeWithTag("segmented-Compact").assertIsSelected()
@@ -299,9 +306,9 @@ class WorkoutSummaryScreenTest {
             listOf("Phase 24 Fixture", "45:00", "3 exercises", "6 sets", "61 reps", "1940 kg").forEach {
                 assertTrue("Missing $it", it in text)
             }
-            listOf("Private cue", "Imported workout note", "Bench note only", "Cable note only",
+            listOf("Private North", gym, "Intermediate", "Private cue", "Imported workout note", "Bench note only", "Cable note only",
                 "Second bench occurrence", "Skipped today", "Unperformed exercise").forEach {
-                assertTrue("Unexpected $it", it !in text)
+                assertFalse("Unexpected $it", text.contains(it, ignoreCase = true))
             }
         }
         assertEquals(listOf("Warmup  88.2 lb × 10", "Working  176.4 lb × 8  RIR 2",

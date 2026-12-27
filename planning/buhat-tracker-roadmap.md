@@ -2,9 +2,9 @@
 
 ## 1. Status, goal, and success criteria
 
-**Current status (2026-12-27):** Phases 0–28 are complete through release 1.3.0. Phases 29–34 are implemented. The full isolated suite passed on 2026-12-27: 196 unit tests and 376 device tests, 0 failed, 0 skipped. Phase 35 integrated validation remains.
+**Current status (2026-12-27):** Phases 0–28 are complete through release 1.3.0. Phases 29–35 are implemented and validated on the API 35 emulator. The full isolated suite passed on 2026-12-27: 196 unit tests and 376 device tests, 0 failed, 0 skipped. Physical-phone and signed-release upgrade checks remain open.
 
-**Start here in a fresh session:** Phase 35 is next. Read the Phases 29–35 decisions in section 3, the rules in section 4.10 and the Phase 29–34 results. Section 4.10 uses the 1.3.0 baseline at `5d08639`. Section 4.9 describes the earlier baseline at `d0455be`. See Phase 28 for release evidence and the exported APK.
+**Start here in a fresh session:** Phase 35 emulator validation is complete. Read the Phases 29–35 decisions in section 3, the rules in section 4.10 and the Phase 29–35 results. Section 4.10 uses the 1.3.0 baseline at `5d08639`. Section 4.9 describes the earlier baseline at `d0455be`. See Phase 28 for release evidence and the exported APK. Remaining checks are physical-phone use and a signed-release upgrade/restore.
 
 **Review follow-up:** Phase 32 tests cover repeated historical warm-ups with distinct IDs. Phase 33 covers template fallback and unmatched sides when counting stalls. A latest finished workout with only warm-ups for the exercise can still hide arrows and improved-set suppression. Fixing it changes the existing reference lookup.
 
@@ -1908,13 +1908,23 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [ ] Run the isolated suite. Exercise a populated 1.3.0 upgrade on an isolated device. Verify an existing active workout survives as Unassigned without manufacturing warm-ups. Assign old and imported sessions, choose a level, then start at A and B.
-- [ ] Interrupt a workout after editing, skipping and logging warm-ups. Reopen, visit Progress, return, improve one set, finish, reopen Summary and inspect Month. Check counts against 4.10.5 and verify both previous-set settings, mixed units, both sides, rest and template save-back.
-- [ ] Export v4 and restore on an isolated install. Compare gyms, assignments, level, histories, recomputed records and report totals. Verify invalid restores preserve the previous data. Retest v1–3 and Strong duplicate imports.
-- [ ] Check dark and light themes, 1.0× and 1.3× text, long gym names, 48 dp controls, screen-reader labels and non-color cues. Verify private gym names and level never enter shared workout PNGs or diagnostics. Verify no new location, Internet or broad storage permission.
-- [ ] Record fresh evidence for each phase. Leave failures and unrun checks open. Build signing, publishing and release numbering require separate authorization.
+- [x] Run the isolated suite. Exercise a populated 1.3.0 upgrade on an isolated device. Verify an existing active workout survives as Unassigned without manufacturing warm-ups. Assign old and imported sessions, choose a level, then start at A and B.
+- [x] Interrupt a workout after editing, skipping and logging warm-ups. Reopen, visit Progress, return, improve one set, finish, reopen Summary and inspect Month. Check counts against 4.10.5 and verify both previous-set settings, mixed units, both sides, rest and template save-back.
+- [x] Export v4 and restore on an isolated install. Compare gyms, assignments, level, histories, recomputed records and report totals. Verify invalid restores preserve the previous data. Retest v1–3 and Strong duplicate imports.
+- [x] Check dark and light themes, 1.0× and 1.3× text, long gym names, 48 dp controls, screen-reader labels and non-color cues. Verify private gym names and level never enter shared workout PNGs or diagnostics. Verify no new location, Internet or broad storage permission.
+- [x] Record fresh evidence for each phase. Leave failures and unrun checks open. Build signing, publishing and release numbering require separate authorization.
 
 **Acceptance:** All seven criteria have passing evidence, including restart, upgrade and backup checks. Earlier release results remain historical.
+
+**Result (emulator + automated, 2026-12-27):** The final full isolated runner passed 196 unit tests and 376 device tests, 0 failed, 0 skipped, INTERNET permission absent, `RESULT: PASS`. Three existing device tests were extended first. Against deliberate image/diagnostics leaks and the unfixed picker, the focused run failed 3 of 3: missing `Gym: South` content description, leaked gym ID and leaked `Intermediate`. After the picker label fix, the same focused run passed 3 of 3. The first full run failed one unrelated `ActiveWorkoutTest#logsAWorkingSetAndShowsTheNextPositionTarget` startup wait; it passed unchanged in a 27 s focused rerun, and the full rerun passed.
+
+**Upgrade and recovery:** On the disposable API 35 QA emulator, debug 1.3.0 (`5d08639`) imported 33 Strong workouts and 198 sets, then started Push Day A and saved 90 kg × 6. In-place debug install of Phase 34 (`2a42f25`) kept the active workout as Unassigned with rest running, the set intact and no pending warm-up despite prior 40 kg × 10. Finished summary showed 540 kg. The completed native workout and Aug 30 Strong workout were assigned to `North Athletics and Strength Training Centre Riverside Annex`; the other Strong imports stayed Unassigned. Profile Alex (age 30, 80 kg, 175 cm) and Beginner level were saved. North target was 90 kg × 7. Calculator at 90 kg produced 35 kg × 8, 55 kg × 5 and 72.5 kg × 3; editing the third to 70 kg, skipping the second and logging the first survived force-stop and cold launch with rest still running and the 70 kg row still pending. Direct Active → Progress showed Bench Press, North, 108 kg best and 2 sessions. Returning logged 90 kg × 7 as an improvement. North summary showed 630 kg, 1 working set, 7 reps, the warm-up and no pending rows.
+
+**Gyms, reports and save-back:** South's first visit showed no target. Bench 60 kg × 10 and unilateral Incline 10 kg × 10 Left and Right were logged; Incline working sets changed from 3 to 4 and `Update template` created `Push Day A (copy)` with 4 sets while the premade stayed at 3. South summary showed 800 kg, 3 working sets and 30 reps with separate L/R rows. December Month showed 3 workouts, 5 working sets, 1,970 kg, 5 PR sets and Chest 100.0%; History showed South, North and Unassigned records. The 4.10.5 fixture remained 2 workouts, 5 sets, 1,920 kg, 3 PR sets, Chest 60.0% and Back 40.0%; reassignment gave 2 PR sets. Both previous-set settings, mixed units, rest and both sides passed the suite.
+
+**Backup, accessibility and privacy:** v4 export contained 57 exercises, 7 templates, 36 finished workouts, 204 sets, 2 gyms, the BEGINNER profile and gym assignments. Invalid JSON showed `This file is not a Buhat backup.` and preserved Home, Month and state. After `pm clear`, restore showed 57/7/36/204; re-export matched the original except `exportedAt`; Home, Progress, Month and History matched. Strong reimport of `phase35.csv` reported no new workouts and skipped 33. Existing v1–3 fixture tests passed. Dark/light, 1.0×/1.3× text, long gym names, non-color PR/L/R/arrow cues and 48 dp controls were checked. The picker now exposes `Gym: South`, `Gym: North Athletics and Strength Training Centre Riverside Annex` and `Gym: Unassigned`; measured heights were 126–148 px at 420 dpi. Compact and Full PNG checks and diagnostics reject gym name, gym ID and training level. Final debug APK permissions are notifications, vibration, exact alarms and the internal receiver only; no Internet, location or broad storage.
+
+**Unrun:** Physical-phone two-gym/process-death validation, signed-release 1.3.0 upgrade/restore, release signing and publishing remain open. v4 restore and `Gym:` label verification ran on the API 35 debug emulator.
 
 ### 5.1 Traceability
 
@@ -1961,19 +1971,19 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 | Separate workout-specific exercise notes | Phase 26 | `SessionRepositoryTest`, `ActiveWorkoutTest` and `BackupRepositoryTest`: note isolation, replacement confirmation, read-only history and backup restore |
 | Compact and Full record social images | Phase 27 | `WorkoutSummaryScreenTest`: expected content, pagination, PNGs, chooser intents and cache recovery. Real receiving-app handoff owner-confirmed on 2026-12-19 |
 | Integrated new-feature verification | Phase 28 | `WorkoutSummaryScreenTest`: both Finish choices, Compact/Full share and restored notes. Emulator QA: process death, History reopen and code 5 to 6 upgrade. See Phase 28 for release evidence |
-| 26. Gym selection, assignment and persistence | 29–30, 35 | Upgrade, user confirmation, rollback, correction, Strong and backup tests |
-| 27. Independent gym histories | 30–31, 35 | Two gyms, Unassigned, both source settings, prior PRs and combined totals |
-| 28. Active → Progress | 31, 35 | Selected exercise, side and gym, empty state and return |
-| 29. Pending historical warm-ups | 32, 35 | `SessionRepositoryTest`, `RestTimerRepositoryTest`, `ActiveWorkoutTest` and `RestTimerTest`: edit, skip, single log, rest, totals and activity recreation. Process restart remains for Phase 35 |
-| 30. Warm-up calculator | 32, 35 | `WarmupsTest` and `ActiveWorkoutTest`: kg/lb rounding, editable previews, cancel, stale changes and replacement on one side |
-| 31. Arrows and plateaus | 29, 33, 35 | Exact matched sets, baseline + 2/4, correction and unchanged targets |
-| 32. Month and muscle distribution | 34–35 | `MonthlyReportTest` and `ProgressScreenTest`: local calendar boundaries, prior records, the 1,920 kg fixture, muscle shares and live corrections |
+| 26. Gym selection, assignment and persistence | 29–30, 35 | Upgrade, user confirmation, rollback, correction, Strong and backup tests. Phase 35 emulator: debug 1.3.0 upgrade kept the active workout as Unassigned; assignment corrections survived v4 restore; Strong reimport skipped all 33 |
+| 27. Independent gym histories | 30–31, 35 | Two gyms, Unassigned, both source settings, prior PRs and combined totals. Phase 35 emulator: North 630 kg and South 800 kg summaries, first-visit isolation, shared Progress and December Month 3 workouts / 5 sets / 1,970 kg / 5 PR sets |
+| 28. Active → Progress | 31, 35 | Selected exercise, side and gym, empty state and return. Phase 35 emulator: Active → Progress opened Bench Press at North with 108 kg best and 2 sessions; return logged 90 kg × 7 |
+| 29. Pending historical warm-ups | 32, 35 | `SessionRepositoryTest`, `RestTimerRepositoryTest`, `ActiveWorkoutTest` and `RestTimerTest`: edit, skip, single log, rest, totals and activity recreation. Phase 35 process restart: 35 kg × 8 stayed logged, edited 70 kg × 3 stayed pending, rest remained, and no queue was re-seeded |
+| 30. Warm-up calculator | 32, 35 | `WarmupsTest` and `ActiveWorkoutTest`: kg/lb rounding, editable previews, cancel, stale changes and replacement on one side. Phase 35 emulator: 90 kg produced 35 × 8, 55 × 5, 72.5 × 3; editing to 70 kg and skipping one row survived process death |
+| 31. Arrows and plateaus | 29, 33, 35 | Exact matched sets, baseline + 2/4, correction and unchanged targets. Phase 35 emulator: 90 kg × 7 showed improvement after 90 kg × 6; full suite covers the plateau thresholds |
+| 32. Month and muscle distribution | 34–35 | `MonthlyReportTest` and `ProgressScreenTest`: local calendar boundaries, prior records, the 1,920 kg fixture, muscle shares and live corrections. Phase 35 emulator Month showed 3 workouts / 5 sets / 1,970 kg / 5 PR sets / 100.0% Chest after restore |
 
 ## 6. Dependencies, remaining uncertainties, and next step
 
 ### Dependencies and parallel work
 
-- **Phases 29–35:** Phase 34 uses Phase 31's gym-specific PRs and the existing finished history and exercise library. Phase 35 can now validate the combined flow.
+- **Phases 29–35:** Phase 34 uses Phase 31's gym-specific PRs and the existing finished history and exercise library. Phase 35 validated the combined flow on the API 35 emulator with debug builds. Physical-phone and signed-release upgrade checks remain open.
 
 **Release 1.3.0 dependencies**
 
@@ -1987,7 +1997,7 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 - **Settled facts:** Release 1.3.0 uses Room 4 and backup 3. Phases 29–30 implement Room 5, backup 4, saved gyms, explicit assignment and gym-scoped references, prefill and targets. Phase 31 groups records by gym, exercise and side. Progress keeps an explicit gym choice, including Unassigned, across exercise changes. Without a choice, it uses each exercise's latest logged gym. Phase 32 seeds pending warm-ups once from the same session as the working target and last-session reference. Applying a calculator preview changes only pending rows. Phase 33 compares exact working-set positions per side and gym without changing target arithmetic and warns only when the Profile level's repeat threshold is reached. Room and backup versions are unchanged. A single muscle group per exercise and separate Home/Progress history paths remain. File references in section 4.10 come from local inspection.
 - **Settled decisions:** The Phases 29–35 table in section 3 records Q1–Q14. Arrows and plateaus supplement the existing double-progression rule. Both monthly review and muscle distribution are included.
 - **Questions:** No product decisions remain open. Section 3 distinguishes implementation assumptions from confirmed decisions.
-- **Still unchecked:** Phase 35 integrated validation, including physical-phone use with two gyms, warm-up recovery after process death and a real-device 1.3.0 upgrade and restore. Performance with a large imported history remains unmeasured. If monthly review stalls on a large import, measure before switching to bounded month queries seeded with per-gym prior bests. Keep the same fixture as the acceptance gate.
+- **Still unchecked:** Physical-phone use with two gyms and process death, a signed-release 1.3.0 upgrade and restore, and signed build publication remain open. The API 35 debug emulator flow, v4 restore, invalid restore preservation, Strong duplicate import, v1–3 fixtures and picker accessibility passed. Performance with a large imported history remains unmeasured. If monthly review stalls on a large import, measure before switching to bounded month queries seeded with per-gym prior bests. Keep the same fixture as the acceptance gate.
 - **Excluded:** Implementation and release during planning. See section 2 for product exclusions.
 
 ### Release 1.3.0 uncertainty map (Phases 24–28)
@@ -2073,7 +2083,7 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 
 ### Next step
 
-**Phase 35:** Validate the complete workout flow. Run the isolated baseline below, then follow the Phase 35 checklist for upgrade, recovery, both gyms, monthly review, backup restore, accessibility and privacy. Leave unrun checks open.
+**Next:** Run the remaining Phase 35 physical-phone and signed-release upgrade/restore checks when a phone and signing authorization are available. The debug emulator evidence in Phase 35 is the reference for those checks. Leave unrun release gates open.
 
 Release 1.3.0 is complete and exported at `C:\Users\Admin\Downloads\buhat-1.3.0.apk` (SHA-256 `609D95572A9EC7CACDCDBBA9D3FA7F4F8054911B83984472DE63F8E3A57B538C`).
 

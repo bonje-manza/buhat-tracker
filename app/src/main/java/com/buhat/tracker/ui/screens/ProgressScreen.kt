@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -361,10 +362,13 @@ fun ProgressScreen(
                         onClick = { pickerOpen = true },
                         modifier = Modifier.weight(1.5f).heightIn(min = 48.dp).testTag("progress-exercise-picker"),
                     ) { Text(selected?.second ?: "Choose exercise", maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    val gymLabel = loaded.gyms.gymName(gymId)
                     OutlinedButton(
                         onClick = { pickingGym = true },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("progress-gym-picker"),
-                    ) { Text(loaded.gyms.gymName(gymId), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            .semantics { contentDescription = "Gym: $gymLabel" }
+                            .testTag("progress-gym-picker"),
+                    ) { Text(gymLabel, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 }
             }
             item {

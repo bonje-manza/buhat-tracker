@@ -11,6 +11,7 @@ import com.buhat.tracker.BuhatApplication
 import com.buhat.tracker.data.recordBenchWorkout
 import com.buhat.tracker.diagnostics.DiagnosticsController
 import com.buhat.tracker.diagnostics.DiagnosticsLog
+import com.buhat.tracker.domain.TrainingLevel
 import com.buhat.tracker.ui.theme.BuhatTheme
 import java.io.File
 import java.util.UUID
@@ -18,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertFalse
@@ -73,17 +75,23 @@ class DiagnosticsTest {
 
     @Test
     fun diagnosticsExportAfterAWorkoutContainsNoTrainingData() = runBlocking {
-        app.container.recordBenchWorkout()
+        val store = container.profileStore
+        store.save(store.profile.first().copy(trainingLevel = TrainingLevel.INTERMEDIATE))
+        val gym = container.repository.createGym("Private North")
+        container.repository.assignGym(setOf(container.recordBenchWorkout()), gym)
         val file = File(app.cacheDir, "diag-${UUID.randomUUID()}.txt")
 
-        app.container.diagnosticsController.export(app.contentResolver, Uri.fromFile(file))
+        val controller = container.diagnosticsController
+        controller.export(app.contentResolver, Uri.fromFile(file))
 
         withTimeout(5_000) {
-            while (!file.exists() || !file.readText().contains("Buhat")) delay(10)
+            while (controller.message == null) delay(10)
         }
         val text = file.readText()
-        assertFalse(text.contains("Bench Press"))
-        assertFalse(text.contains("80.0"))
+        assertTrue(text.contains("Buhat"))
+        for (value in listOf("Bench Press", "80.0", "Private North", gym, "Intermediate")) {
+            assertFalse("Unexpected $value", text.contains(value, ignoreCase = true))
+        }
     }
 
     @Test

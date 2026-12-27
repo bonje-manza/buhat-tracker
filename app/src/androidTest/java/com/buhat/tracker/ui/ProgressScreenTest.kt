@@ -4,6 +4,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -409,7 +410,8 @@ class ProgressScreenTest {
         progressItem("history-$south").assertExists()
         compose.onNodeWithTag("history-pr-$south", useUnmergedTree = true).assertExists()
         progressItem("progress-trend-change").assertTextEquals("0 kg (0%)")
-        progressItem("progress-gym-picker").assertTextContains("South").performClick()
+        progressItem("progress-gym-picker").assertTextContains("South")
+            .assertHeightIsAtLeast(48.dp).assertContentDescriptionEquals("Gym: South").performClick()
         compose.onNodeWithTag("gym-choice-$northGym").performClick()
         awaitValue("progress-trend-latest", "120 kg")
         progressItem("history-$north").assertExists()
@@ -419,6 +421,7 @@ class ProgressScreenTest {
         compose.activityRule.scenario.recreate()
         awaitTag("progress-trend-empty")
         progressItem("progress-gym-picker").assertTextContains("Unassigned")
+            .assertContentDescriptionEquals("Gym: Unassigned")
         progressItem("progress-sessions-value").assertTextEquals("0")
         progressItem("segmented-History").performClick()
         awaitTag("workout-history-$south")
