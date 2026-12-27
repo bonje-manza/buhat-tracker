@@ -2,11 +2,11 @@
 
 ## 1. Status, goal, and success criteria
 
-**Current status (2026-12-23):** Phases 0–28 are complete through release 1.3.0. Phases 29–31 are implemented and pass the full isolated suite (178 unit tests, 351 device tests, 0 failed, 0 skipped). Phases 32–35 remain planned: warm-ups, progress and plateau feedback, monthly review and integrated validation.
+**Current status (2026-12-27):** Phases 0–28 are complete through release 1.3.0. Phases 29–32 are implemented. The full isolated suite passed on 2026-12-26: 186 unit tests and 367 device tests, 0 failed, 0 skipped. Phases 33–35 remain planned: progress and plateau feedback, monthly review and integrated validation.
 
-**Start here in a fresh session:** Phase 32 is next. Read the Phases 29–35 decisions in section 3, the warm-up rules in section 4.10.3 and the Phase 29–31 results. Ship Phases 30–31 together so gym selection and charts agree. Section 4.10 uses the 1.3.0 baseline at `5d08639`. Section 4.9 describes the earlier baseline at `d0455be`. See Phase 28 for release evidence and the exported APK.
+**Start here in a fresh session:** Phase 33 is next. Read the Phases 29–35 decisions in section 3, the comparison rules in section 4.10.4 and the Phase 29–32 results. Ship Phases 30–31 together so gym selection and charts agree. Section 4.10 uses the 1.3.0 baseline at `5d08639`. Section 4.9 describes the earlier baseline at `d0455be`. See Phase 28 for release evidence and the exported APK.
 
-**Planning verification:** The builder review raised three cases: repeated warm-ups, template fallback and unmatched sides. Sections 4.10.3–4.10.4 and Phases 32–33 cover them. No app tests or builds were run for this planning update.
+**Review follow-up:** Phase 32 tests cover repeated historical warm-ups with distinct IDs. Phase 33 still needs tests for template fallback and unmatched sides when counting stalls.
 
 **Release 1.3.0 baseline:** The owner reported all manual checks passed on 2026-12-19: manual checks 10-19, the visual pass, physical-phone process kill/rest/vibration, the real Strong export, and real social-app single- and multipage sharing. The signed `versionCode 6` / `versionName 1.3.0` build passes the release verifier (approved signer, R8, resource shrinking, backup disabled, non-debuggable, no INTERNET, no broad storage permission). Latest full run (2026-12-19): 171 unit tests and 319 device tests, 0 failed, 0 skipped. A same-key install of the release over a code 5 build on the API 35 emulator showed the one-time update prompt and kept the profile and weight. Baseline recorded on 2026-11-08: 101 unit tests and 181 device tests, 0 failed. Rerun both suites before and after each phase.
 
@@ -1847,18 +1847,22 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [ ] Add `domain/WarmupsTest.kt` for source ordering, merged historical occurrences without duplication, matching sides, units, rounding, duplicate loads, invalid inputs and no usable steps. Add `domain/Warmups.kt` with the pure `warmupRamp(workingKg: Double, stepInUnit: Double, unit: WeightUnit): List<WarmupStep>` returning weight in kg and integer reps per step.
-- [ ] In `data/SessionRepositoryTest.kt` and `data/RestTimerRepositoryTest.kt` test seed-once, exact-ID consumption, rollback, duplicate taps, edit/skip, replacement, recreation, finish and discard. Implement the queue lifecycle in 4.10.3. Share validation and timer handling with `logSet`.
-- [ ] In `ui/ActiveWorkoutTest.kt` verify the pending list and preview. Add the controls in Active. Keep logged rows, manual warm-ups, the read-only reference card and working-set form separate. Verify a changed queue cannot be overwritten by a stale calculator preview.
-- [ ] Check 100 kg with a 2.5 kg step gives **40 × 8, 60 × 5, 80 × 3**. Check 135 lb with a 5 lb step gives **55 × 8, 80 × 5, 110 × 3**. Verify the kg/lb override, edited step, single side, bodyweight and first-visit paths.
+- [x] Add `domain/WarmupsTest.kt` for source ordering, merged historical occurrences without duplication, matching sides, units, rounding, duplicate loads, invalid inputs and no usable steps. Add `domain/Warmups.kt` with the pure `warmupRamp(workingKg: Double, stepInUnit: Double, unit: WeightUnit): List<WarmupStep>` returning weight in kg and integer reps per step.
+- [x] In `data/SessionRepositoryTest.kt` and `data/RestTimerRepositoryTest.kt` test seed-once, exact-ID consumption, rollback, duplicate taps, edit/skip, replacement, recreation, finish and discard. Implement the queue lifecycle in 4.10.3. Share validation and timer handling with `logSet`.
+- [x] In `ui/ActiveWorkoutTest.kt` verify the pending list and preview. Add the controls in Active. Keep logged rows, manual warm-ups, the read-only reference card and working-set form separate. Verify a changed queue cannot be overwritten by a stale calculator preview.
+- [x] Check 100 kg with a 2.5 kg step gives **40 × 8, 60 × 5, 80 × 3**. Check 135 lb with a 5 lb step gives **55 × 8, 80 × 5, 110 × 3**. Verify the kg/lb override, edited step, single side, bodyweight and first-visit paths.
 
 **Acceptance:** Two preloaded warm-ups yield zero logged sets and no timer. Logging one and skipping one yields exactly one performed warm-up and one rest start. Reopening never duplicates it. Applying a ramp changes no logged sets. Working position 1, volume and PRs are unchanged.
+
+**Result (automated):** `77ac88d` passed the full isolated runner on 2026-12-26: 186 unit tests and 367 device tests, 0 failed, 0 skipped, INTERNET permission absent, `RESULT: PASS`. Phase 32 added 8 unit tests and 16 device tests. Logging one of two pending sets started one 45-second rest. Skipping the other left the deadline unchanged. After activity recreation, Active showed one logged warm-up and no pending rows. The calculator rejected stale previews and a 135 lb warm-up at a 135 lb target. `ui/RestTimerTest.kt` verified alarm scheduling and cancellation after leaving Active during a log. Physical-phone and process-kill checks remain open for Phase 35.
+
+**Earlier runs:** The baseline RIR selector test passed unchanged on retry. The first full run after implementation exposed an exercise-note test that tried to open exercise settings before the button appeared. The test now waits for the button. A later run had three device failures in note recovery, the custom exercise menu and template creation. All three passed unchanged in focused reruns and the final full suite.
 
 ### Phase 33 - Show progress and plateaus during a workout
 
 **Outcome:** The user can see what improved and when several comparable workouts have stalled.
 
-**Prerequisites:** Phases 29–31. Share the Active screen changes with Phase 32 in sequence.
+**Prerequisites:** Phases 29–31. Phase 32's changes to Active and its tests are complete. Preserve pending warm-ups and working-set drafts.
 
 **Work**
 
@@ -1947,8 +1951,8 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 | 26. Gym selection, assignment and persistence | 29–30, 35 | Upgrade, user confirmation, rollback, correction, Strong and backup tests |
 | 27. Independent gym histories | 30–31, 35 | Two gyms, Unassigned, both source settings, prior PRs and combined totals |
 | 28. Active → Progress | 31, 35 | Selected exercise, side and gym, empty state and return |
-| 29. Pending historical warm-ups | 32, 35 | Process restart, skip, single log, rest and totals |
-| 30. Warm-up calculator | 32, 35 | Hand-calculated kg/lb ramps, cancel and partial replacement |
+| 29. Pending historical warm-ups | 32, 35 | `SessionRepositoryTest`, `RestTimerRepositoryTest`, `ActiveWorkoutTest` and `RestTimerTest`: edit, skip, single log, rest, totals and activity recreation. Process restart remains for Phase 35 |
+| 30. Warm-up calculator | 32, 35 | `WarmupsTest` and `ActiveWorkoutTest`: kg/lb rounding, editable previews, cancel, stale changes and replacement on one side |
 | 31. Arrows and plateaus | 29, 33, 35 | Exact matched sets, baseline + 2/4, correction and unchanged targets |
 | 32. Month and muscle distribution | 34–35 | Boundary tests, group counts and the 1,920 kg fixture |
 
@@ -1956,7 +1960,7 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 ### Dependencies and parallel work
 
-- **Phases 29–35:** Run 32 and 33 sequentially because both edit Active and its tests. With Phase 31 complete, Phase 34's Month calculations and unit tests can proceed independently of Active. Coordinate changes to `ProgressScreen.kt`, `BuhatRepository.kt` and shared test fixtures. Phase 35 requires all six preceding phases.
+- **Phases 29–35:** Phase 33 can build on Phase 32's Active screen. Phase 34's Month calculations and unit tests can proceed independently using Phase 31's gym-specific PRs. Coordinate changes to `ProgressScreen.kt`, `BuhatRepository.kt` and shared test fixtures. Phase 35 requires both remaining features.
 
 **Release 1.3.0 dependencies**
 
@@ -1967,10 +1971,10 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 ### New-work uncertainty map (Phases 29–35)
 
-- **Settled facts:** Release 1.3.0 uses Room 4 and backup 3. Phases 29–30 implement Room 5, backup 4, saved gyms, explicit assignment and gym-scoped references, prefill and targets. Phase 31 groups records by gym, exercise and side. Progress keeps an explicit gym choice, including Unassigned, across exercise changes. Without a choice, it uses each exercise's latest logged gym. A single muscle group per exercise and separate Home/Progress history paths remain. The exercise's working target and last-session reference share a source. File references in section 4.10 come from local inspection.
+- **Settled facts:** Release 1.3.0 uses Room 4 and backup 3. Phases 29–30 implement Room 5, backup 4, saved gyms, explicit assignment and gym-scoped references, prefill and targets. Phase 31 groups records by gym, exercise and side. Progress keeps an explicit gym choice, including Unassigned, across exercise changes. Without a choice, it uses each exercise's latest logged gym. Phase 32 seeds pending warm-ups once from the same session as the working target and last-session reference. Applying a calculator preview changes only pending rows. Room and backup versions are unchanged. A single muscle group per exercise and separate Home/Progress history paths remain. File references in section 4.10 come from local inspection.
 - **Settled decisions:** The Phases 29–35 table in section 3 records Q1–Q14. Arrows and plateaus supplement the existing double-progression rule. Both monthly review and muscle distribution are included.
 - **Questions:** No product decisions remain open. Section 3 distinguishes implementation assumptions from confirmed decisions.
-- **Still unchecked:** Physical-phone use with two gyms, a real-device 1.3.0 upgrade and restore, performance with a large imported history, and Phases 32–35. If monthly review stalls on a large import, measure before switching to bounded month queries seeded with per-gym prior bests. Keep the same fixture as the acceptance gate.
+- **Still unchecked:** Physical-phone use with two gyms, warm-up recovery after process death, a real-device 1.3.0 upgrade and restore, performance with a large imported history, and Phases 33–35. If monthly review stalls on a large import, measure before switching to bounded month queries seeded with per-gym prior bests. Keep the same fixture as the acceptance gate.
 - **Excluded:** Implementation and release during planning. See section 2 for product exclusions.
 
 ### Release 1.3.0 uncertainty map (Phases 24–28)
@@ -2056,7 +2060,7 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 
 ### Next step
 
-**Phase 32:** Preload warm-ups from the selected gym's reference session and add the warm-up calculator. Run the isolated baseline below, then start with failing tests in `domain/WarmupsTest.kt` for the kg and lb examples in Phase 32. Start warm-up rest only after logging. Warm-ups never advance working positions or count toward training volume.
+**Phase 33:** Show progress arrows and plateau warnings in Active. Run the isolated baseline below, then start with failing tests in `domain/ProgressionTest.kt` for the 80 kg × 10 comparisons in Phase 33. Match the exact working-set position, side and gym for arrows. Under “Same template”, count stalls only for that template. Keep existing target fallback and exclude warm-ups from both calculations.
 
 Release 1.3.0 is complete and exported at `C:\Users\Admin\Downloads\buhat-1.3.0.apk` (SHA-256 `609D95572A9EC7CACDCDBBA9D3FA7F4F8054911B83984472DE63F8E3A57B538C`).
 
