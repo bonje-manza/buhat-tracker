@@ -1,8 +1,10 @@
 package com.buhat.tracker.ui
 
+import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,6 +20,14 @@ import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.domain.TemplateExerciseDraft
 import com.buhat.tracker.domain.WeightUnit
+import com.buhat.tracker.ui.screens.ProgressScreen
+import com.buhat.tracker.ui.theme.BuhatTheme
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -71,6 +81,183 @@ class ProgressScreenTest {
     private fun openProgress() {
         compose.onNodeWithTag("view-progress").performScrollTo().performClick()
         awaitTag("progress-exercise-picker")
+    }
+
+    @Test fun monthComparesCompletedMonthsAndRecalculatesAfterGymCorrectionAndDeletion() {
+        val repo = container.repository
+        val month = YearMonth.now().minusMonths(1)
+        val template = seededId("template", "Push Day A")
+        val (gym, second) = runBlocking {
+            suspend fun finish(id: String, day: Int, period: YearMonth = month) {
+                repo.finishSession(id)
+                val at = period.atDay(day).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                container.database.dao().updateSession(repo.session(id)!!.copy(startedAt = at, finishedAt = at + 60_000))
+            }
+            val a = repo.createGym("North")
+            repo.saveExercisePreferences(benchId, "LB", null, null, false)
+            val prior = repo.startSession(template, a)
+            repo.logSet(repo.sessionExercises(prior).first().first().id, SetType.WORKING, 80.0, 8, 2)
+            finish(prior, 1, month.minusMonths(1))
+            val first = repo.startSession(template, a)
+            val bench = repo.sessionExercises(first).first().first().id
+            repo.logSet(bench, SetType.WARMUP, 40.0, 10, null)
+            repo.logSet(bench, SetType.WORKING, 80.0, 8, 2)
+            repo.logSet(bench, SetType.FAILURE, 80.0, 6, 0)
+            finish(first, 2)
+            val second = repo.startSession(template, repo.createGym("South"))
+            repo.logSet(repo.sessionExercises(second).first().first().id, SetType.WORKING, 60.0, 10, 2)
+            val row = repo.saveExercise(null, "One-arm row", "Back", "Cable")
+            repo.saveExercisePreferences(row, null, null, null, true)
+            val added = repo.addSessionExercise(second, row, 1, 8, 12, null)
+            repo.logSet(added, SetType.WORKING, 10.0, 10, 2, SetSide.LEFT)
+            repo.logSet(added, SetType.WORKING, 10.0, 10, 2, SetSide.RIGHT)
+            finish(second, 3)
+            repo.archiveExercise(row)
+            a to second
+        }
+
+        compose.onNodeWithTag("tab-Progress").performClick()
+        awaitTag("progress-exercise-picker")
+        compose.onNodeWithTag("segmented-Month").performClick()
+        awaitTag("month-previous")
+        compose.onNodeWithTag("month-previous").performClick()
+        awaitValue("month-volume-value", "1920 kg")
+        compose.activityRule.scenario.recreate()
+        awaitValue("month-volume-value", "1920 kg")
+        compose.onNodeWithTag("segmented-Month").assertIsSelected()
+        val format = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
+        compose.onNodeWithText(month.format(format)).assertExists()
+        compose.onNodeWithText("Compared with ${month.minusMonths(1).format(format)}").assertExists()
+        compose.onNodeWithText("In progress").assertDoesNotExist()
+        // 640 + 480 + 600 + 100 + 100 vs 640, despite Bench's lb override.
+        compose.onNodeWithTag("month-workouts-value").assertTextEquals("2")
+        compose.onNodeWithTag("month-sets-value").assertTextEquals("5")
+        compose.onNodeWithTag("month-prs-value").assertTextEquals("3")
+        listOf("Was 1 (+1)", "Was 1 (+4)", "Was 640 kg (+1280 kg)", "Was 1 (+2)",
+            "Chest · 3 sets · 60.0%", "Back · 2 sets · 40.0%").forEach {
+            compose.onNodeWithTag("screen-Progress").performScrollToNode(hasText(it))
+        }
+        progressItem("month-volume-value")
+        runBlocking { repo.assignGym(setOf(second), gym) }
+        awaitValue("month-prs-value", "2")
+        compose.onNodeWithTag("month-volume-value").assertTextEquals("1920 kg")
+        runBlocking { repo.deleteFinishedSession(second) }
+        awaitValue("month-volume-value", "1120 kg")
+        compose.onNodeWithTag("month-prs-value").assertTextEquals("0")
+        compose.onNodeWithText("Was 1 (-1)").assertExists()
+        compose.onNodeWithTag("screen-Progress").performScrollToNode(hasText("Chest · 2 sets · 100.0%"))
+    }
+
+    @Test fun emptyMonthUpdatesOnStrongImportAndShowsGlobalPoundsAgainstZero() {
+        val repo = container.repository
+        val store = container.settingsStore
+        runBlocking { store.save(store.settings.first().copy(unit = WeightUnit.LB)) }
+        compose.onNodeWithTag("tab-Progress").performClick()
+        awaitTag("progress-exercise-picker")
+        compose.onNodeWithTag("segmented-Month").performClick()
+        awaitValue("month-volume-value", "0 lb")
+        compose.onNodeWithText("In progress").assertExists()
+        compose.onNodeWithTag("month-next").assertIsNotEnabled()
+        compose.onNodeWithText("Compared with", substring = true).assertDoesNotExist()
+        progressItem("month-empty").assertExists()
+        compose.onNodeWithText("%", substring = true).assertDoesNotExist()
+        progressItem("month-previous").performClick()
+        awaitTag("month-empty")
+        val date = YearMonth.now().minusMonths(1).atDay(5)
+        val text = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("strong-export-sanitized.csv").bufferedReader().use { it.readText() }
+            .substringBefore("\n\"2\";").replace("2026-06-24", date.toString())
+        val mapping = StrongMapping("Seated Row (Cable)", seededId("exercise", "Seated Cable Row"))
+        runBlocking { assertEquals(1, repo.importStrong(text, listOf(mapping)).workouts) }
+        // (80 + 85 + 90) × 5 + (60 + 65) × 10 = 2525 kg = 5566.7 lb.
+        awaitValue("month-volume-value", "5566.7 lb")
+        compose.onNodeWithText("Was 0 lb (+5566.7 lb)").assertExists()
+        compose.onNodeWithTag("month-sets-value").assertTextEquals("5")
+        compose.onNodeWithTag("month-empty").assertDoesNotExist()
+        progressItem("month-next").performClick()
+        awaitValue("month-volume-value", "0 lb")
+        compose.onNodeWithText("In progress").assertExists()
+    }
+
+    @Test fun monthNavigationPreservesHistorySelectionAndExerciseRange() {
+        val id = runBlocking { container.recordBenchWorkout() }
+        compose.onNodeWithTag("tab-Progress").performClick()
+        awaitTag("segmented-1Y")
+        compose.onNodeWithTag("segmented-1Y").performClick()
+        compose.onNodeWithTag("segmented-History").performClick()
+        awaitTag("gym-select")
+        compose.onNodeWithTag("gym-select").performClick()
+        progressItem("workout-history-$id").performClick()
+        progressItem("segmented-Month").performClick()
+        awaitValue("month-volume-value", "2160 kg")
+        compose.onNodeWithTag("month-previous").performClick()
+        awaitValue("month-volume-value", "0 kg")
+        compose.activityRule.scenario.recreate()
+        awaitValue("month-volume-value", "0 kg")
+        compose.onNodeWithTag("segmented-History").performClick()
+        awaitTag("workout-history-$id")
+        compose.onNodeWithTag("workout-history-$id").assertIsOn()
+        compose.onNodeWithTag("segmented-Exercise").performClick()
+        awaitTag("segmented-1Y")
+        compose.onNodeWithTag("segmented-1Y").assertIsSelected()
+        compose.onNodeWithTag("progress-exercise-picker").assertTextContains("Bench Press")
+    }
+
+    @Test fun monthReadFailureOffersRetryInsteadOfZeroTotals() {
+        val repo = container.repository
+        val session = runBlocking { repo.session(container.recordBenchWorkout())!! }
+        compose.onNodeWithTag("tab-Progress").performClick()
+        awaitTag("progress-exercise-picker")
+        val lat = seededId("exercise", "Lat Pulldown")
+        compose.onNodeWithTag("progress-exercise-picker").performClick()
+        compose.onNodeWithTag("progress-exercise-search").performTextReplacement("Lat Pulldown")
+        compose.onNodeWithTag("progress-pick-$lat").performClick()
+        awaitTag("progress-trend-empty")
+        compose.onNodeWithTag("segmented-Month").performClick()
+        awaitValue("month-volume-value", "2160 kg")
+        val dao = container.database.dao()
+        runBlocking { dao.updateSession(session.copy(finishedAt = null)) }
+        awaitTag("progress-retry")
+        compose.onNodeWithTag("month-empty").assertDoesNotExist()
+        compose.onNodeWithTag("month-volume-value").assertDoesNotExist()
+        // A broken bench workout cannot prevent a separate lift from loading.
+        compose.onNodeWithTag("segmented-Exercise").performClick()
+        awaitTag("progress-trend-empty")
+        compose.onNodeWithTag("segmented-Month").performClick()
+        awaitTag("progress-retry")
+        runBlocking { dao.updateSession(session) }
+        compose.onNodeWithTag("progress-retry").performClick()
+        awaitValue("month-volume-value", "2160 kg")
+    }
+
+    @Test fun monthFollowsLocalMidnightAndResumeUntilAPastMonthIsChosen() {
+        val time = AtomicReference(ZonedDateTime.parse("2026-12-31T23:59:50+08:00"))
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                BuhatTheme {
+                    ProgressScreen(container.repository, null, {}, 1, {}, {}, monthNow = time::get)
+                }
+            }
+        }
+        awaitTag("segmented-Month")
+        compose.onNodeWithTag("segmented-Month").performClick()
+        awaitTag("month-empty")
+        compose.onNodeWithText("December 2026").assertExists()
+        time.set(ZonedDateTime.parse("2027-01-01T00:00:01+08:00"))
+        compose.mainClock.advanceTimeBy(11_000)
+        compose.onNodeWithText("January 2027").assertExists()
+        compose.onNodeWithText("In progress").assertExists()
+        fun resumeIn(date: String) {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            time.set(ZonedDateTime.parse(date))
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+        resumeIn("2027-02-01T08:00:00+08:00")
+        compose.onNodeWithText("February 2027").assertExists()
+        compose.onNodeWithTag("month-previous").performClick()
+        resumeIn("2027-03-01T08:00:00+08:00")
+        compose.onNodeWithText("January 2027").assertExists()
+        compose.onNodeWithText("Compared with December 2026").assertExists()
     }
 
     @Test fun changingSideDoesNotPinTheAutomaticGymForAnotherExercise() {

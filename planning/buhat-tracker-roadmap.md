@@ -2,9 +2,9 @@
 
 ## 1. Status, goal, and success criteria
 
-**Current status (2026-12-27):** Phases 0–28 are complete through release 1.3.0. Phases 29–33 are implemented. The full isolated suite passed on 2026-12-27: 192 unit tests and 371 device tests, 0 failed, 0 skipped. Phases 34–35 remain planned: monthly review and integrated validation.
+**Current status (2026-12-27):** Phases 0–28 are complete through release 1.3.0. Phases 29–34 are implemented. The full isolated suite passed on 2026-12-27: 196 unit tests and 376 device tests, 0 failed, 0 skipped. Phase 35 integrated validation remains.
 
-**Start here in a fresh session:** Phase 34 is next. Read the Phases 29–35 decisions in section 3, the month rules in section 4.10.5 and the Phase 29–33 results. Section 4.10 uses the 1.3.0 baseline at `5d08639`. Section 4.9 describes the earlier baseline at `d0455be`. See Phase 28 for release evidence and the exported APK.
+**Start here in a fresh session:** Phase 35 is next. Read the Phases 29–35 decisions in section 3, the rules in section 4.10 and the Phase 29–34 results. Section 4.10 uses the 1.3.0 baseline at `5d08639`. Section 4.9 describes the earlier baseline at `d0455be`. See Phase 28 for release evidence and the exported APK.
 
 **Review follow-up:** Phase 32 tests cover repeated historical warm-ups with distinct IDs. Phase 33 covers template fallback and unmatched sides when counting stalls. A latest finished workout with only warm-ups for the exercise can still hide arrows and improved-set suppression. Fixing it changes the existing reference lookup.
 
@@ -1885,11 +1885,20 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 
 **Work**
 
-- [ ] Add `domain/MonthlyReportTest.kt` for the 4.10.5 fixture, a prior record outside both months, empty months, bodyweight, repeated exercises, both sides, unclassified rows, leap February, December → January and a local midnight boundary.
-- [ ] Add `domain/MonthlyReport.kt` with pure `monthlyReport(history: List<HistorySession>, muscleByExercise: Map<String, String>, month: YearMonth, zone: ZoneId, nowMillis: Long): MonthlyReport`. Return current totals, prior totals for completed months and group counts. Use the existing PR calculation and derive percentages from unrounded counts.
-- [ ] Extend `ui/ProgressScreenTest.kt` for month switching, current-month labeling, recreation, error/retry, empty history and changes after deletion or reassignment. Add the Month view from 4.10.5. Keep History and Exercise selection independent of month navigation.
+- [x] Add `domain/MonthlyReportTest.kt` for the 4.10.5 fixture, a prior record outside both months, empty months, bodyweight, repeated exercises, both sides, unclassified rows, leap February, December → January and a local midnight boundary.
+- [x] Add `domain/MonthlyReport.kt` with pure `monthlyReport(history: List<HistorySession>, muscleByExercise: Map<String, String>, month: YearMonth, zone: ZoneId, nowMillis: Long): MonthlyReport`. Return current totals, prior totals for completed months and group counts. Use the existing PR calculation and derive percentages from unrounded counts.
+- [x] Extend `ui/ProgressScreenTest.kt` for month switching, current-month labeling, recreation, error/retry, empty history and changes after deletion or reassignment. Add the Month view from 4.10.5. Keep History and Exercise selection independent of month navigation.
 
 **Acceptance:** The fixture shows 2 workouts, 5 sets, 1,920 kg, 3 PRs and 60% Chest / 40% Back. Moving the B workout to A changes only the PR total to 2. No invalid percentage appears for a zero denominator. Existing Home and Exercise date windows still pass.
+
+**Result (automated, 2026-12-27):** The full isolated runner passed 196 unit tests and 376 device tests, 0 failed, 0 skipped, INTERNET permission absent, `RESULT: PASS`. Phase 34 added 4 unit and 5 device tests. Progress showed 1,920 kg against 640 kg (+1,280 kg), 60.0% Chest and 40.0% Back. Reassignment reduced PR sets from 3 to 2. Completed months show signed differences, including against zero. The current month shows totals to date. Physical-phone validation remains for Phase 35.
+
+**Test evidence:** The baseline passed 192 unit tests and 370 of 371 device tests. `ActiveWorkoutTest#rirSelectorOffersExactlyZeroThroughFourPlus` failed during Compose layout and passed unchanged on retry. Four monthly unit tests failed against empty totals and four device tests failed before Month existed. After implementation, reversing warm-up eligibility failed all four unit tests and supplying empty history failed all four device tests.
+
+**Earlier runs:** Both runs passed 196 unit tests. Review tests reproduced a lost History selection on recreation, stale month at midnight and a Month error blocking Exercise. All five Month scenarios passed after the fixes. The following device failures passed unchanged on focused reruns:
+
+- Before review (372/375): `ActiveWorkoutTest#unloggedExerciseCanBeRemovedAndALoggedOneCannot`, `SettingsScreenTest#doubleTappingSaveProfileStaysOnHome`, `SettingsScreenTest#profileTextOverTheBackupLimitIsRejected`.
+- After review (373/376): `ActiveWorkoutTest#secondSetImprovementClearsBeginnerWarningOnlyWhileLoggedAsWork`, `ProgressScreenTest#archivedBodyweightHistoryRemainsSelectableAfterTemplateDeletion`, `ScreenTest#customExerciseMenuKeepsItsActionsAndAddsSettings`.
 
 ### Phase 35 - Validate the complete workout flow
 
@@ -1958,13 +1967,13 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 | 29. Pending historical warm-ups | 32, 35 | `SessionRepositoryTest`, `RestTimerRepositoryTest`, `ActiveWorkoutTest` and `RestTimerTest`: edit, skip, single log, rest, totals and activity recreation. Process restart remains for Phase 35 |
 | 30. Warm-up calculator | 32, 35 | `WarmupsTest` and `ActiveWorkoutTest`: kg/lb rounding, editable previews, cancel, stale changes and replacement on one side |
 | 31. Arrows and plateaus | 29, 33, 35 | Exact matched sets, baseline + 2/4, correction and unchanged targets |
-| 32. Month and muscle distribution | 34–35 | Boundary tests, group counts and the 1,920 kg fixture |
+| 32. Month and muscle distribution | 34–35 | `MonthlyReportTest` and `ProgressScreenTest`: local calendar boundaries, prior records, the 1,920 kg fixture, muscle shares and live corrections |
 
 ## 6. Dependencies, remaining uncertainties, and next step
 
 ### Dependencies and parallel work
 
-- **Phases 29–35:** Phase 34's Month calculations and unit tests can proceed using Phase 31's gym-specific PRs and Phase 33's completed Active work. Coordinate changes to `ProgressScreen.kt`, `BuhatRepository.kt` and shared test fixtures. Phase 35 requires Phase 34.
+- **Phases 29–35:** Phase 34 uses Phase 31's gym-specific PRs and the existing finished history and exercise library. Phase 35 can now validate the combined flow.
 
 **Release 1.3.0 dependencies**
 
@@ -1978,7 +1987,7 @@ Each phase ends with a working build and a verifiable outcome. Do not start a ph
 - **Settled facts:** Release 1.3.0 uses Room 4 and backup 3. Phases 29–30 implement Room 5, backup 4, saved gyms, explicit assignment and gym-scoped references, prefill and targets. Phase 31 groups records by gym, exercise and side. Progress keeps an explicit gym choice, including Unassigned, across exercise changes. Without a choice, it uses each exercise's latest logged gym. Phase 32 seeds pending warm-ups once from the same session as the working target and last-session reference. Applying a calculator preview changes only pending rows. Phase 33 compares exact working-set positions per side and gym without changing target arithmetic and warns only when the Profile level's repeat threshold is reached. Room and backup versions are unchanged. A single muscle group per exercise and separate Home/Progress history paths remain. File references in section 4.10 come from local inspection.
 - **Settled decisions:** The Phases 29–35 table in section 3 records Q1–Q14. Arrows and plateaus supplement the existing double-progression rule. Both monthly review and muscle distribution are included.
 - **Questions:** No product decisions remain open. Section 3 distinguishes implementation assumptions from confirmed decisions.
-- **Still unchecked:** Physical-phone use with two gyms, warm-up recovery after process death, a real-device 1.3.0 upgrade and restore, performance with a large imported history, and Phases 34–35. If monthly review stalls on a large import, measure before switching to bounded month queries seeded with per-gym prior bests. Keep the same fixture as the acceptance gate.
+- **Still unchecked:** Phase 35 integrated validation, including physical-phone use with two gyms, warm-up recovery after process death and a real-device 1.3.0 upgrade and restore. Performance with a large imported history remains unmeasured. If monthly review stalls on a large import, measure before switching to bounded month queries seeded with per-gym prior bests. Keep the same fixture as the acceptance gate.
 - **Excluded:** Implementation and release during planning. See section 2 for product exclusions.
 
 ### Release 1.3.0 uncertainty map (Phases 24–28)
@@ -2064,7 +2073,7 @@ None. Temurin JDK 21 is installed and `JAVA_HOME` points at it.
 
 ### Next step
 
-**Phase 34:** Review a calendar month and muscle distribution. Run the isolated baseline below, then start with failing tests in `domain/MonthlyReportTest.kt` for the 4.10.5 fixture. Derive percentages from unrounded counts, keep History and Exercise selection independent of month navigation, and build the Month view in Progress.
+**Phase 35:** Validate the complete workout flow. Run the isolated baseline below, then follow the Phase 35 checklist for upgrade, recovery, both gyms, monthly review, backup restore, accessibility and privacy. Leave unrun checks open.
 
 Release 1.3.0 is complete and exported at `C:\Users\Admin\Downloads\buhat-1.3.0.apk` (SHA-256 `609D95572A9EC7CACDCDBBA9D3FA7F4F8054911B83984472DE63F8E3A57B538C`).
 

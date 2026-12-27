@@ -27,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -42,8 +43,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.buhat.tracker.data.BuhatRepository
 import com.buhat.tracker.data.ExerciseChoice
 import com.buhat.tracker.data.local.Exercise
@@ -51,6 +56,7 @@ import com.buhat.tracker.data.local.Gym
 import com.buhat.tracker.domain.HistoryExercise
 import com.buhat.tracker.domain.HistorySession
 import com.buhat.tracker.domain.LoggedSetRecord
+import com.buhat.tracker.domain.MonthlyReport
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.TrendPoint
 import com.buhat.tracker.domain.WeightUnit
@@ -62,6 +68,7 @@ import com.buhat.tracker.domain.effectiveUnit
 import com.buhat.tracker.domain.exerciseStats
 import com.buhat.tracker.domain.formatWeight
 import com.buhat.tracker.domain.kgToLb
+import com.buhat.tracker.domain.monthlyReport
 import com.buhat.tracker.domain.prSetIds
 import com.buhat.tracker.domain.numberWorkingSets
 import com.buhat.tracker.domain.rirLabel
@@ -76,11 +83,20 @@ import com.buhat.tracker.ui.theme.BuhatLightGreen
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
+import java.time.Duration
+import java.time.YearMonth
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class ProgressData(
     val choices: List<ExerciseChoice>,
@@ -91,7 +107,9 @@ private data class ProgressData(
 
 private data class ExerciseHistory(val exerciseId: String, val sessions: List<HistorySession>)
 
-private enum class ProgressMode { EXERCISE, HISTORY }
+private enum class ProgressMode { EXERCISE, HISTORY, MONTH }
+
+private val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
 
 data class ProgressSelection(
     val exerciseId: String,
@@ -109,9 +127,11 @@ fun ProgressScreen(
     rangeIndex: Int,
     onSelectRange: (Int) -> Unit,
     onOpenSummary: (String) -> Unit,
+    monthNow: () -> ZonedDateTime = { ZonedDateTime.now() },
 ) {
     var attempt by remember { mutableStateOf(0) }
     var choicesFailed by remember { mutableStateOf(false) }
+    var exerciseFailed by remember { mutableStateOf(false) }
     var historyFailed by remember { mutableStateOf(false) }
     @SuppressLint("ProduceStateDoesNotAssignValue") // Lint cannot see the assignment inside collect.
     val data by produceState<ProgressData?>(null, repository, attempt) {
@@ -128,7 +148,22 @@ fun ProgressScreen(
         }
     }
     var mode by rememberSaveable { mutableStateOf(ProgressMode.EXERCISE) }
-    var selectedGyms by remember(mode) { mutableStateOf<Map<String, String?>?>(null) }
+    val owner = LocalLifecycleOwner.current
+    val calendar by produceState(monthNow(), mode, owner) {
+        if (mode != ProgressMode.MONTH) return@produceState
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                val now = monthNow()
+                value = now
+                val next = YearMonth.from(now).plusMonths(1).atDay(1).atStartOfDay(now.zone)
+                delay(Duration.between(now, next).toMillis().coerceAtLeast(1L))
+            }
+        }
+    }
+    val thisMonth = YearMonth.from(calendar)
+    var pastMonth by rememberSaveable { mutableStateOf<YearMonth?>(null) }
+    val month = pastMonth?.coerceAtMost(thisMonth) ?: thisMonth
+    var selectedGyms by rememberSaveable(mode == ProgressMode.EXERCISE) { mutableStateOf<Map<String, String?>?>(null) }
     var choosingGym by remember(mode) { mutableStateOf(false) }
     var pickingGym by rememberSaveable { mutableStateOf(false) }
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
@@ -157,7 +192,7 @@ fun ProgressScreen(
     val exerciseId = selected?.first.orEmpty()
     @SuppressLint("ProduceStateDoesNotAssignValue") // Lint cannot see the assignment inside collect.
     val exerciseHistory by produceState<ExerciseHistory?>(null, repository, exerciseId, attempt) {
-        historyFailed = false
+        exerciseFailed = false
         if (exerciseId.isEmpty()) {
             value = ExerciseHistory("", emptyList())
             return@produceState
@@ -167,24 +202,35 @@ fun ProgressScreen(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            historyFailed = true
+            exerciseFailed = true
         }
     }
     @SuppressLint("ProduceStateDoesNotAssignValue") // Lint cannot see the assignment inside collect.
-    val wholeHistory by produceState<List<HistorySession>?>(null, repository, mode, attempt) {
-        if (mode != ProgressMode.HISTORY) {
-            value = null
-            return@produceState
-        }
+    val wholeHistory by produceState<List<HistorySession>?>(null, repository, mode == ProgressMode.EXERCISE, attempt) {
+        historyFailed = false
+        value = null
+        if (mode == ProgressMode.EXERCISE) return@produceState
         try {
-            repository.history().collect { value = it.asReversed() }
+            repository.history().flowOn(Dispatchers.Default).collect { value = it.asReversed() }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             historyFailed = true
         }
     }
-    val loadError = choicesFailed || historyFailed
+    val loadError = choicesFailed || if (mode == ProgressMode.EXERCISE) exerciseFailed else historyFailed
+    val sessions = wholeHistory
+    val report = if (mode == ProgressMode.MONTH && loaded != null && sessions != null && !loadError) {
+        key(month, calendar) {
+            val result by produceState<MonthlyReport?>(null, sessions, loaded.exercises) {
+                value = withContext(Dispatchers.Default) {
+                    val muscles = loaded.exercises.associate { it.id to it.muscleGroup }
+                    monthlyReport(sessions, muscles, month, calendar.zone, monthNow().toInstant().toEpochMilli())
+                }
+            }
+            result
+        }
+    } else null
     val historyRows = exerciseHistory?.takeIf { it.exerciseId == exerciseId }
     val lift = selectedLift?.takeIf { it.exerciseId == exerciseId }
         ?: ProgressSelection(exerciseId, null, followLatestGym = true)
@@ -207,7 +253,7 @@ fun ProgressScreen(
     val summary = remember(history, exerciseId, side) { exerciseStats(history, exerciseId, side) }
     // The loaded rows only hold the selected exercise, so these set ids are its all-time PRs.
     val prs = remember(history) { prSetIds(history) }
-    val allPrs = remember(wholeHistory) { prSetIds(wholeHistory.orEmpty()) }
+    val allPrs = if (mode == ProgressMode.HISTORY) remember(sessions) { prSetIds(sessions.orEmpty()) } else emptySet()
     val units = remember(loaded?.exercises, unit) {
         loaded?.exercises.orEmpty().associate { it.id to it.effectiveUnit(unit) }
     }
@@ -225,17 +271,52 @@ fun ProgressScreen(
             Text("Progress", style = MaterialTheme.typography.headlineMedium)
         }
         item {
-            BuhatSegmentedControl(listOf("Exercise", "History"), mode.ordinal, { mode = ProgressMode.entries[it] })
+            BuhatSegmentedControl(listOf("Exercise", "History", "Month"), mode.ordinal, { mode = ProgressMode.entries[it] })
+        }
+        if (mode == ProgressMode.MONTH) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { pastMonth = month.minusMonths(1) }, modifier = Modifier.testTag("month-previous")) {
+                        Text("Previous")
+                    }
+                    Text(month.format(monthFormat), Modifier.weight(1f), textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { pastMonth = month.plusMonths(1).takeIf { it < thisMonth } },
+                        enabled = month < thisMonth, modifier = Modifier.testTag("month-next")) { Text("Next") }
+                }
+                Text(if (month == thisMonth) "In progress" else "Compared with ${month.minusMonths(1).format(monthFormat)}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
         }
         if (loadError) {
             item {
                 Text("Could not load progress.", color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = { attempt++ }, modifier = Modifier.testTag("progress-retry")) { Text("Retry") }
             }
-        } else if (loaded == null || (if (mode == ProgressMode.HISTORY) wholeHistory == null else historyRows == null)) {
+        } else if (loaded == null || when (mode) {
+            ProgressMode.EXERCISE -> historyRows == null
+            ProgressMode.HISTORY -> sessions == null
+            ProgressMode.MONTH -> report == null
+        }) {
             item { Text("Loading...", modifier = Modifier.testTag("progress-loading")) }
+        } else if (report != null) {
+            item { MonthTotals(report, unit) }
+            if (report.current.workingSets == 0) {
+                item { BuhatEmptyState("No workouts this month", "No working or failure sets recorded.", Modifier.testTag("month-empty")) }
+            } else {
+                item {
+                    BuhatCard {
+                        Text("Sets by muscle group", style = MaterialTheme.typography.titleMedium)
+                        for ((muscle, count) in report.setsByMuscle) {
+                            val share = String.format(Locale.US, "%.1f%%", 100.0 * count / report.current.workingSets)
+                            val sets = if (count == 1) "1 set" else "$count sets"
+                            Text("$muscle · $sets · $share", Modifier.padding(top = 8.dp))
+                        }
+                    }
+                }
+            }
         } else if (mode == ProgressMode.HISTORY) {
-            val historyWorkouts = wholeHistory.orEmpty()
+            val historyWorkouts = sessions.orEmpty()
             val selection = selectedGyms
             if (historyWorkouts.isEmpty()) {
                 item { BuhatEmptyState("No workouts yet", "Finish a workout to see it here.", Modifier.testTag("workout-history-empty")) }
@@ -566,10 +647,45 @@ internal fun StrengthTrend(
 }
 
 @Composable
-internal fun StatTile(label: String, value: String, tag: String, modifier: Modifier, stat: WindowStat? = null) {
+private fun MonthTotals(report: MonthlyReport, unit: WeightUnit) {
+    val current = report.current
+    val prior = report.previous
+    fun countChange(value: Int, was: Int?) = was?.let {
+        "Was $it (${if (value > it) "+" else ""}${value - it})"
+    }
+    val volumeChange = prior?.let {
+        val delta = current.volumeKg - it.volumeKg
+        val change = formatWeight(delta, unit)
+        val sign = if (delta > 0 && change != formatWeight(0.0, unit)) "+" else ""
+        "Was ${formatWeight(it.volumeKg, unit)} ($sign$change)"
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatTile("Workouts", current.workouts.toString(), "month-workouts", Modifier.weight(1f),
+                comparison = countChange(current.workouts, prior?.workouts))
+            StatTile("Working sets", current.workingSets.toString(), "month-sets", Modifier.weight(1f),
+                comparison = countChange(current.workingSets, prior?.workingSets))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatTile("Volume", formatWeight(current.volumeKg, unit), "month-volume", Modifier.weight(1f),
+                comparison = volumeChange)
+            StatTile("PR sets", current.prSets.toString(), "month-prs", Modifier.weight(1f),
+                comparison = countChange(current.prSets, prior?.prSets))
+        }
+    }
+}
+
+@Composable
+internal fun StatTile(
+    label: String, value: String, tag: String, modifier: Modifier, stat: WindowStat? = null, comparison: String? = null,
+) {
     Column(modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(12.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.testTag("$tag-value"))
+        if (comparison != null) {
+            Text(comparison, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (stat != null) {
             Text(stat.deltaPercent?.let(::signedPercent) ?: "vs prior 4", style = MaterialTheme.typography.bodyMedium,
                 color = changeColor(stat.deltaPercent ?: 0.0), modifier = Modifier.testTag("$tag-delta"))
