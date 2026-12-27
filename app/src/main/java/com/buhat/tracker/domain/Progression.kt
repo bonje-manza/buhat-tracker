@@ -55,6 +55,45 @@ fun sourceSetForPosition(
     return working.getOrNull(position - 1) ?: working.lastOrNull()
 }
 
+private const val WEIGHT_TOLERANCE_KG = 0.000001
+
+data class SetProgress(val weightIncreased: Boolean, val repsIncreased: Boolean) {
+    val improved get() = weightIncreased || repsIncreased
+}
+
+/** Only exact matches appear. A matched set with neither increase can still count toward a stall. */
+fun compareWorkingSets(
+    previous: List<LoggedSetRecord>,
+    current: List<LoggedSetRecord>,
+): Map<String, SetProgress> = buildMap {
+    for (side in current.map { it.side }.distinct()) {
+        val prior = numberWorkingSets(previous, side)
+        for ((set, position) in numberWorkingSets(current, side)) {
+            val before = prior.getOrNull(position - 1)?.set ?: continue
+            put(set.id, SetProgress(
+                weightIncreased = set.reps > 0 && set.weightKg > before.weightKg + WEIGHT_TOLERANCE_KG,
+                repsIncreased = set.reps > before.reps && set.weightKg >= before.weightKg - WEIGHT_TOLERANCE_KG,
+            ))
+        }
+    }
+}
+
+/** Walk oldest-first exercise history backwards until a visit improved or had no comparable set. */
+fun consecutiveStalls(
+    history: List<HistorySession>,
+    exerciseId: String,
+    gymId: String?,
+    source: PreviousSetSource,
+    templateIdSnapshot: String,
+): Int = history.asReversed().asSequence()
+    .filter { it.gymId == gymId }
+    .filter { source == PreviousSetSource.ANY_WORKOUT || it.templateIdSnapshot == templateIdSnapshot }
+    .map { exerciseSetsInSession(it, exerciseId) }
+    .filter { sets -> sets.any { it.setType.countsForProgression } }
+    .zipWithNext { newer, older -> compareWorkingSets(older, newer) }
+    .takeWhile { matches -> matches.isNotEmpty() && matches.values.none { it.improved } }
+    .count()
+
 fun nextTarget(source: LoggedSetRecord?, repMin: Int, repMax: Int, unit: WeightUnit = WeightUnit.KG): ProgressionTarget {
     if (source == null || !source.setType.countsForProgression) {
         return ProgressionTarget(null, repMin, "First time. Set your working weight.")

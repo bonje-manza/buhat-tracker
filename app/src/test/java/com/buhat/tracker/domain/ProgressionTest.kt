@@ -82,6 +82,110 @@ class ProgressionTest {
     }
 
     @Test
+    fun progressMarksOnlyTheFieldsThatImprovedSince80KgForTen() {
+        val previous = listOf(set("previous"))
+        fun progress(kg: Double, reps: Int) =
+            compareWorkingSets(previous, listOf(set("today", weight = kg, reps = reps)))["today"]
+
+        assertEquals(SetProgress(true, false), progress(82.5, 6))
+        assertEquals(SetProgress(false, true), progress(80.0, 11))
+        assertEquals(SetProgress(true, true), progress(82.5, 11))
+        assertEquals(SetProgress(false, false), progress(75.0, 12))
+        assertEquals(SetProgress(false, false), progress(82.5, 0))
+    }
+
+    @Test
+    fun progressMatchesExactWorkingPositionsPerSideWithoutBorrowingTheLastSet() {
+        val previous = listOf(
+            set("warm", SetType.WARMUP, index = null, weight = 20.0, side = SetSide.LEFT),
+            set("l1", side = SetSide.LEFT, at = 1),
+            set("r1", index = 2, weight = 40.0, side = SetSide.RIGHT, at = 2),
+            set("l2", SetType.FAILURE, index = 3, reps = 9, side = SetSide.LEFT, at = 3),
+        )
+        val current = listOf(
+            set("warmup", SetType.WARMUP, index = null, weight = 100.0, side = SetSide.LEFT),
+            set("right", weight = 42.5, reps = 6, side = SetSide.RIGHT, at = 1),
+            set("left", index = 2, side = SetSide.LEFT, at = 2),
+            set("second", SetType.FAILURE, index = 3, side = SetSide.LEFT, at = 3),
+            set("extra", index = 4, weight = 90.0, side = SetSide.LEFT, at = 4),
+            set("unsided", index = 5, weight = 90.0, at = 5),
+        )
+
+        assertEquals(
+            mapOf(
+                "right" to SetProgress(true, false),
+                "left" to SetProgress(false, false),
+                "second" to SetProgress(false, true),
+            ),
+            compareWorkingSets(previous, current),
+        )
+    }
+
+    @Test
+    fun bodyweightAndConvertedLoadsCanEarnRepsWithoutAWeightIncrease() {
+        fun progress(before: Double, after: Double) = compareWorkingSets(
+            listOf(set("before", weight = before)),
+            listOf(set("after", weight = after, reps = 11)),
+        )["after"]
+
+        assertEquals(SetProgress(false, true), progress(0.0, 0.0))
+        // 80 kg = 176.3696 lb. Differences up to 0.000001 kg are conversion noise.
+        assertEquals(SetProgress(false, true), progress(80.0, lbToKg(176.3696)))
+        assertEquals(SetProgress(false, true), progress(80.0, 80.000001))
+        assertEquals(SetProgress(false, true), progress(80.0, 79.999999))
+        assertEquals(SetProgress(true, true), progress(80.0, 80.000002))
+    }
+
+    @Test
+    fun sameTemplateBorrowsATargetButNeverBorrowsAStallBaseline() {
+        val b = session("b", "template-b", 1, listOf(set("b1")))
+        val a1 = session("a1", finishedAt = 2, sets = listOf(set("a1")))
+        val a2 = session("a2", finishedAt = 3, sets = listOf(set("a2")))
+        val same = PreviousSetSource.SAME_TEMPLATE
+        val borrowed = sourceSetForPosition(listOf(b), "squat", 1, same, "template-a")
+
+        assertEquals(82.5, nextTarget(borrowed, 6, 10).weightKg!!, 0.0)
+        assertEquals(0, consecutiveStalls(listOf(b, a1), "squat", null, same, "template-a"))
+        val history = listOf(b, a1, a2)
+        assertEquals(1, consecutiveStalls(history, "squat", null, same, "template-a"))
+        assertEquals(2, consecutiveStalls(history, "squat", null, PreviousSetSource.ANY_WORKOUT, "template-a"))
+    }
+
+    @Test
+    fun unmatchedSidesRestartTheBaselineWhileMissingExercisesAndWarmupsAreSkipped() {
+        fun visit(at: Long, side: SetSide) = session(
+            "$at", finishedAt = at, sets = listOf(set("s$at", side = side)),
+        )
+        val history = listOf(
+            visit(1, SetSide.LEFT),
+            visit(2, SetSide.LEFT),
+            visit(3, SetSide.RIGHT),
+            session("other", finishedAt = 4, sets = listOf(set("bench")), exerciseId = "bench"),
+            session("warm", finishedAt = 5, sets = listOf(set("w", SetType.WARMUP, index = null))),
+            session("skip", finishedAt = 6, sets = emptyList()),
+            visit(7, SetSide.RIGHT),
+        )
+
+        assertEquals(1, consecutiveStalls(history, "squat", null, PreviousSetSource.ANY_WORKOUT, "template-a"))
+    }
+
+    @Test
+    fun oneImprovementAcrossOccurrencesResetsTheWholeExerciseAndDeclinesCountOnce() {
+        fun visit(at: Long, reps: Int) = HistorySession(
+            "$at", "template-a", at, listOf(
+                HistoryExercise("squat", listOf(set("l$at", side = SetSide.LEFT))),
+                HistoryExercise("squat", listOf(set("r$at", reps = reps, side = SetSide.RIGHT))),
+            ),
+        )
+        val history = listOf(visit(1, 9), visit(2, 9), visit(3, 10), visit(4, 8), visit(5, 8))
+        fun stalls(n: Int) = consecutiveStalls(history.take(n), "squat", null, PreviousSetSource.ANY_WORKOUT, "")
+
+        assertEquals(1, stalls(2))
+        assertEquals(0, stalls(3))
+        assertEquals(2, stalls(5))
+    }
+
+    @Test
     fun missingPositionFallsBackToLastWorkingSet() {
         val source = session(
             id = "previous",

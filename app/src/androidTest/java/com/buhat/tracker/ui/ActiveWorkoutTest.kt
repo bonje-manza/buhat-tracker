@@ -11,8 +11,11 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -39,6 +42,7 @@ import com.buhat.tracker.domain.PreviousSetSource
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
 import com.buhat.tracker.domain.TemplateExerciseDraft
+import com.buhat.tracker.domain.TrainingLevel
 import com.buhat.tracker.domain.lbToKg
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -102,6 +106,11 @@ class ActiveWorkoutTest {
         repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 9, rir = 2)
         repo.logSet(bench.id, SetType.WORKING, weightKg = 80.0, reps = 8, rir = 2)
         repo.finishSession(session)
+    }
+
+    private fun setLevel(level: TrainingLevel?) = runBlocking {
+        val store = ApplicationProvider.getApplicationContext<BuhatApplication>().container.profileStore
+        store.save(store.profile.first().copy(trainingLevel = level))
     }
 
     private fun awaitTag(tag: String) {
@@ -267,7 +276,8 @@ class ActiveWorkoutTest {
         compose.onNodeWithTag("reps-input").performTextReplacement("7")
         compose.onNodeWithTag("log-set").performScrollTo().performClick()
 
-        awaitText("82.5 kg × 7")
+        awaitRowText(1, "82.5 kg ↑ × 7")
+        compose.onNodeWithTag("set-row-1").assert(hasStateDescription("Weight increased"))
         compose.onNode(hasTestTag("set-row-1") and hasText("RIR 2", substring = true)).assertExists()
         // Position 2 source was 9 reps at 80 kg: still top of range.
         compose.onNodeWithText("82.5 kg × 6").assertExists()
@@ -276,7 +286,98 @@ class ActiveWorkoutTest {
         compose.waitForIdle()
 
         awaitText("Push Day A")
-        awaitText("82.5 kg × 7")
+        awaitRowText(1, "82.5 kg ↑ × 7")
+    }
+
+    @Test
+    fun secondSetImprovementClearsBeginnerWarningOnlyWhileLoggedAsWork() {
+        repeat(3) { seedPreviousBenchSession() }
+        setLevel(TrainingLevel.BEGINNER)
+        startPushDayA()
+        val warning = "No increase in 2 workouts at this gym"
+        awaitText(warning)
+        awaitTagText("reps-input", "10")
+        compose.onNodeWithTag("log-set").performScrollTo().performClick()
+        awaitRowText(1, "80 kg × 10")
+        awaitTagText("reps-input", "9")
+        compose.onNodeWithTag("use-target").performScrollTo().performClick()
+        compose.onNodeWithText(warning).assertExists()
+
+        val db = ApplicationProvider.getApplicationContext<BuhatApplication>().container.database.openHelper.writableDatabase
+        db.execSQL("CREATE TRIGGER ignore_set BEFORE INSERT ON LoggedSet BEGIN SELECT RAISE(IGNORE); END")
+        compose.onNodeWithTag("log-set").performScrollTo().performClick()
+        awaitText("Could not save the set. Try again.")
+        compose.onNodeWithTag("set-row-2").assertDoesNotExist()
+        compose.onNodeWithText(warning).assertExists()
+        db.execSQL("DROP TRIGGER ignore_set")
+
+        // Ten ties position 1, but beats position 2 by one rep.
+        compose.onNodeWithTag("weight-input").performScrollTo().performTextReplacement("80")
+        compose.onNodeWithTag("reps-input").performScrollTo().performTextReplacement("10")
+        compose.onNodeWithText(warning).assertExists()
+        compose.onNodeWithTag("log-set").performScrollTo().performClick()
+        awaitRowText(2, "80 kg × 10 ↑")
+        compose.onNodeWithTag("set-row-2").assert(hasStateDescription("Reps increased"))
+        compose.onNodeWithText(warning).assertDoesNotExist()
+
+        compose.onNodeWithTag("set-row-2").performScrollTo().performClick()
+        compose.onNode(hasTestTag("segmented-Warmup") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithTag("save-set").performClick()
+        awaitRowText(2, "80 kg × 10")
+        awaitText(warning)
+
+        compose.onNodeWithTag("weight-input").performScrollTo().performTextReplacement("82.5")
+        compose.onNodeWithTag("reps-input").performScrollTo().performTextReplacement("10")
+        compose.onNodeWithTag("log-set").performScrollTo().performClick()
+        awaitRowText(3, "82.5 kg ↑ × 10 ↑")
+        compose.onNodeWithTag("set-row-3").assert(hasStateDescription("Weight and reps increased"))
+        compose.onNodeWithText(warning).assertDoesNotExist()
+        compose.onNodeWithTag("set-row-3").performScrollTo().performClick()
+        compose.onNodeWithTag("delete-set").performClick()
+        awaitText(warning)
+    }
+
+    @Test
+    fun changingLevelReevaluatesTwoStallsAndAnUnsetLevelOnlyPromptsForProfile() {
+        repeat(3) { seedPreviousBenchSession() }
+        startPushDayA()
+        awaitText("Set your training level in Profile for plateau alerts.")
+        val warning = "No increase in 2 workouts at this gym"
+        compose.onNodeWithText(warning).assertDoesNotExist()
+        for (level in listOf(TrainingLevel.INTERMEDIATE, TrainingLevel.ADVANCED)) {
+            setLevel(TrainingLevel.BEGINNER)
+            awaitText(warning)
+            setLevel(level)
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(warning)).fetchSemanticsNodes().isEmpty() }
+        }
+    }
+
+    @Test
+    fun intermediateAndAdvancedRequireFourFinishedRepeatsAndFollowGymCorrections() {
+        repeat(5) { seedPreviousBenchSession() }
+        setLevel(TrainingLevel.ADVANCED)
+        startPushDayA()
+        val warning = "No increase in 4 workouts at this gym"
+        awaitText(warning)
+        setLevel(null)
+        awaitText("Set your training level in Profile for plateau alerts.")
+        compose.onNodeWithText(warning).assertDoesNotExist()
+        setLevel(TrainingLevel.INTERMEDIATE)
+        awaitText(warning)
+
+        val repo = ApplicationProvider.getApplicationContext<BuhatApplication>().container.repository
+        val visits = runBlocking { repo.historyForExercise(seededId("exercise", "Bench Press")).first() }
+        val south = runBlocking { repo.createGym("South") }
+        runBlocking { repo.assignGym(setOf(visits.first().id), south) }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(warning)).fetchSemanticsNodes().isEmpty() }
+        setLevel(TrainingLevel.BEGINNER)
+        awaitText("No increase in 3 workouts at this gym")
+        compose.onNodeWithTag("reps-input").performScrollTo().performTextReplacement("12")
+        runBlocking { repo.assignGym(setOf(visits[1].id, visits[2].id), south) }
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("No increase in", substring = true)).fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithTag("reps-input").assertTextEquals("12")
     }
 
     @Test
@@ -1300,6 +1401,15 @@ class ActiveWorkoutTest {
         compose.onNodeWithTag("target-value").assertTextEquals("15 kg × 6")
         compose.onNodeWithTag("weight-input").assertTextEquals("15")
         compose.onNodeWithTag("rir-4+").assertIsSelected()
+
+        // Only right position 2 has a 15 kg reference. Left position 2 used 35 kg.
+        compose.onNodeWithTag("use-target").performScrollTo().performClick()
+        compose.onNodeWithTag("log-set").performScrollTo().performClick()
+        awaitRowText(3, "15 kg × 6 ↑")
+        compose.onNodeWithTag("set-row-3").performScrollTo().performClick()
+        compose.onNodeWithTag("edit-side-Left").performClick()
+        compose.onNodeWithTag("save-set").performClick()
+        awaitRowText(3, "15 kg × 6")
     }
 
     @Test
@@ -1711,6 +1821,8 @@ class ActiveWorkoutTest {
         compose.onNodeWithTag("use-target").performScrollTo().performClick()
         awaitTagText("weight-input", "82.5")
         awaitTagText("reps-input", "6")
+        compose.onNodeWithTag("log-set").performScrollTo().performClick()
+        awaitRowText(1, "82.5 kg ↑ × 6")
     }
 
     @Test

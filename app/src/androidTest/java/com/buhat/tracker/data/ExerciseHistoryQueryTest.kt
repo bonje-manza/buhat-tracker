@@ -1,17 +1,19 @@
 package com.buhat.tracker.data
 
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.buhat.tracker.AppContainer
 import com.buhat.tracker.data.local.BuhatDao
-import com.buhat.tracker.data.local.BuhatDatabase
 import com.buhat.tracker.data.local.Gym
 import com.buhat.tracker.data.local.LoggedSet
 import com.buhat.tracker.data.local.SessionExercise
 import com.buhat.tracker.data.local.WorkoutSession
 import com.buhat.tracker.data.local.WorkoutStatus
+import com.buhat.tracker.domain.PreviousSetSource
 import com.buhat.tracker.domain.SetType
+import com.buhat.tracker.domain.consecutiveStalls
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -22,22 +24,18 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ExerciseHistoryQueryTest {
 
-    private lateinit var db: BuhatDatabase
+    private lateinit var container: AppContainer
     private lateinit var dao: BuhatDao
 
     @Before
     fun setUp() {
         // Isolation: in-memory Room; the device's real file database is never touched.
-        db = Room.inMemoryDatabaseBuilder(
-            ApplicationProvider.getApplicationContext(), BuhatDatabase::class.java,
-        ).build()
-        dao = db.dao()
+        container = AppContainer(ApplicationProvider.getApplicationContext(), inMemory = true)
+        dao = container.database.dao()
     }
 
     @After
-    fun tearDown() {
-        db.close()
-    }
+    fun tearDown() = runBlocking { container.close() }
 
     private suspend fun finishedSession(
         id: String,
@@ -47,6 +45,7 @@ class ExerciseHistoryQueryTest {
         status: WorkoutStatus = WorkoutStatus.FINISHED,
         logSet: Boolean = true,
         gymId: String? = null,
+        exerciseId: String = EXERCISE_ID,
     ) {
         dao.insertSessions(
             listOf(
@@ -67,7 +66,7 @@ class ExerciseHistoryQueryTest {
                 SessionExercise(
                     id = sessionExerciseId,
                     sessionId = id,
-                    exerciseId = EXERCISE_ID,
+                    exerciseId = exerciseId,
                     exerciseNameSnapshot = "Bench Press",
                     position = 1,
                     workingSets = 3,
@@ -92,6 +91,24 @@ class ExerciseHistoryQueryTest {
                 ),
             ),
         )
+    }
+
+    @Test
+    fun stallsReachTheFifthFinishedVisitAtThisGymDespiteInterveningWorkouts() = runTest {
+        dao.insertGyms(listOf(Gym("a", "North"), Gym("b", "South")))
+        for (i in 1..5) {
+            finishedSession("bench-$i", TEMPLATE_A, i * 10_000L, 80.0, gymId = "a")
+            finishedSession("row-$i", TEMPLATE_A, i * 10_000L + 1_000, 50.0, gymId = "a", exerciseId = "row")
+        }
+        finishedSession("skipped", TEMPLATE_A, 52_000, 0.0, logSet = false, gymId = "a")
+        finishedSession("unassigned", TEMPLATE_A, 53_000, 90.0)
+        finishedSession("south", TEMPLATE_A, 54_000, 100.0, gymId = "b")
+        finishedSession("active", TEMPLATE_A, 55_000, 110.0, WorkoutStatus.ACTIVE, gymId = "a")
+
+        val history = container.repository.historyForExercise(EXERCISE_ID).first()
+        assertEquals(listOf("bench-1", "bench-2", "bench-3", "bench-4", "bench-5", "unassigned", "south"),
+            history.map { it.id })
+        assertEquals(4, consecutiveStalls(history, EXERCISE_ID, "a", PreviousSetSource.ANY_WORKOUT, TEMPLATE_A))
     }
 
     @Test

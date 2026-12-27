@@ -48,14 +48,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -86,8 +91,11 @@ import com.buhat.tracker.domain.MAX_NOTE_LENGTH
 import com.buhat.tracker.domain.Prefill
 import com.buhat.tracker.domain.SetSide
 import com.buhat.tracker.domain.SetType
+import com.buhat.tracker.domain.TrainingLevel
 import com.buhat.tracker.domain.WarmupStep
 import com.buhat.tracker.domain.WeightUnit
+import com.buhat.tracker.domain.compareWorkingSets
+import com.buhat.tracker.domain.consecutiveStalls
 import com.buhat.tracker.domain.defaultSide
 import com.buhat.tracker.domain.countsForProgression
 import com.buhat.tracker.domain.effectiveUnit
@@ -116,6 +124,8 @@ import com.buhat.tracker.ui.components.BuhatEmptyState
 import com.buhat.tracker.ui.components.BuhatSegmentedControl
 import com.buhat.tracker.ui.components.SetTypeBadge
 import com.buhat.tracker.ui.components.label
+import com.buhat.tracker.ui.theme.BuhatGreen
+import com.buhat.tracker.ui.theme.BuhatLightGreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -263,6 +273,7 @@ private fun ActiveSession(
     val exercises = rows.orEmpty()
     val library by remember(repository) { repository.exercises() }.collectAsState(emptyList())
     val gyms by remember(repository) { repository.observeGyms() }.collectAsState(null)
+    val profile by remember(repository) { repository.profileStore.profile }.collectAsState(null)
     var selectedId by rememberSaveable(session.id) { mutableStateOf<String?>(null) }
     val selected = exercises.firstOrNull { it.id == selectedId } ?: exercises.firstOrNull()
     val settingsResult by remember(repository) { repository.settingsStore.settings }
@@ -291,6 +302,13 @@ private fun ActiveSession(
             .collect { candidates = it }
     }
     val history = candidates.orEmpty()
+    var exerciseHistory by remember(selected?.exerciseId) {
+        mutableStateOf<List<HistorySession>?>(null)
+    }
+    LaunchedEffect(selected?.exerciseId) {
+        val row = selected ?: return@LaunchedEffect
+        repository.historyForExercise(row.exerciseId).collect { exerciseHistory = it }
+    }
 
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var elapsedNow by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -432,6 +450,36 @@ private fun ActiveSession(
     }
     val referenceSets = if (selected == null || referenceSession == null) emptyList()
     else exerciseSetsInSession(referenceSession, selected.exerciseId)
+    val setProgress = compareWorkingSets(referenceSets, records)
+    val stallCount = remember(
+        exerciseHistory,
+        selected?.exerciseId,
+        session.gymId,
+        settings.previousSetSource,
+        session.templateIdSnapshot,
+    ) {
+        val row = selected
+        val finished = exerciseHistory
+        if (row == null || finished == null) null
+        else consecutiveStalls(
+            history = finished,
+            exerciseId = row.exerciseId,
+            gymId = session.gymId,
+            source = settings.previousSetSource,
+            templateIdSnapshot = session.templateIdSnapshot,
+        )
+    }
+    val arrowColor = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) BuhatLightGreen else BuhatGreen
+    val level = profile?.trainingLevel
+    val threshold = if (level == TrainingLevel.BEGINNER) 2 else 4
+    val plateauWarning = stallCount
+        ?.takeIf { level != null && it >= threshold && setProgress.values.none { progress -> progress.improved } }
+        ?.let { "No increase in $it workouts at this gym" }
+    val feedback = if (profile != null && level == null) {
+        "Set your training level in Profile for plateau alerts."
+    } else {
+        plateauWarning
+    }
     var referenceExpanded by rememberSaveable(session.id) { mutableStateOf(true) }
     var lastReferenceExerciseId by rememberSaveable(session.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(selected?.id) {
@@ -944,13 +992,31 @@ private fun ActiveSession(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        feedback?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = it,
+                color = if (plateauWarning != null) MaterialTheme.colorScheme.tertiary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("exercise-feedback"),
+            )
+        }
         sets.forEachIndexed { index, set ->
+            val progress = setProgress[set.id]
+            val progressDescription = when {
+                progress?.weightIncreased == true && progress.repsIncreased -> "Weight and reps increased"
+                progress?.weightIncreased == true -> "Weight increased"
+                progress?.repsIncreased == true -> "Reps increased"
+                else -> null
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .clickable { editing = set }
-                    .testTag("set-row-${index + 1}"),
+                    .testTag("set-row-${index + 1}")
+                    .semantics { progressDescription?.let { stateDescription = it } },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -963,7 +1029,16 @@ private fun ActiveSession(
                 }
                 SetTypeBadge(set.setType)
                 Text(
-                    text = "${formatWeight(set.weightKg, unit)} × ${set.reps}",
+                    text = buildAnnotatedString {
+                        append(formatWeight(set.weightKg, unit))
+                        if (progress?.weightIncreased == true) {
+                            withStyle(SpanStyle(color = arrowColor)) { append(" ↑") }
+                        }
+                        append(" × ${set.reps}")
+                        if (progress?.repsIncreased == true) {
+                            withStyle(SpanStyle(color = arrowColor)) { append(" ↑") }
+                        }
+                    },
                     color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
